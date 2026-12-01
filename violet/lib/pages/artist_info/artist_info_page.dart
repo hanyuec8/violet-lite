@@ -1080,7 +1080,13 @@ class _ArtistInfoPageState extends State<ArtistInfoPage> {
         MediaQuery.of(context).orientation == Orientation.landscape ? 8 : 6;
     final displayCount = min(articles.length, maxItemCount);
 
+    final gridSignature = articles
+        .take(displayCount)
+        .map((e) => e.id())
+        .join('_');
+
     return GridView.builder(
+      key: ValueKey('artist_articles_${selectedLanguage}_$gridSignature'),
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
@@ -1093,6 +1099,9 @@ class _ArtistInfoPageState extends State<ArtistInfoPage> {
       ),
       itemBuilder: (context, index) {
         return Align(
+          key: ValueKey(
+            'artist_article_${selectedLanguage}_${articles[index].id()}',
+          ),
           alignment: Alignment.bottomCenter,
           child: SizedBox(
             child: Provider<ArticleListItem>.value(

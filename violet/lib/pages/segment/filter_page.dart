@@ -41,6 +41,8 @@ class _FilterPageState extends State<FilterPage> {
   bool _excludeTapMode = false;
   bool _showAdvancedPanel = false;
   int _matchedCount = 0;
+  List<FilterPreset> _presets = const [];
+  String? _activePresetName;
 
   void _initTagPad() {
     final tags = <String, int>{};
@@ -143,7 +145,99 @@ class _FilterPageState extends State<FilterPage> {
           c.localQuery.trim().isNotEmpty;
       _initTagPad();
       _recalculateMatchCount();
+      _loadPresets();
     }
+  }
+
+  Future<void> _loadPresets() async {
+    final loaded = await FilterPresetStore.load();
+    if (!mounted) return;
+    setState(() {
+      _presets = loaded;
+    });
+  }
+
+  Future<void> _saveCurrentPreset() async {
+    if (!c.hasAnyActiveFilter) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('저장할 태그 또는 필터 조건을 먼저 선택해주세요.'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
+
+    final name = await showDialog<String>(
+      context: context,
+      builder: (_) => _PresetNameDialog(initialName: _activePresetName ?? ''),
+    );
+
+    if (name == null || name.isEmpty) return;
+
+    final nextPreset = c.toPreset(name);
+    final updated = List<FilterPreset>.from(_presets);
+    final existingIdx = updated.indexWhere((e) => e.name == name);
+    if (existingIdx >= 0) {
+      updated[existingIdx] = nextPreset;
+    } else {
+      updated.insert(0, nextPreset);
+    }
+
+    await FilterPresetStore.saveAll(updated);
+    if (!mounted) return;
+    setState(() {
+      _presets = updated;
+      _activePresetName = name;
+    });
+  }
+
+  void _applySelectedPreset(FilterPreset preset) {
+    setState(() {
+      c.applyPreset(preset);
+      _minPageController.text = c.minPages?.toString() ?? '';
+      _maxPageController.text = c.maxPages?.toString() ?? '';
+      _localQueryController.text = c.localQuery;
+      if (c.minPages != null ||
+          c.maxPages != null ||
+          c.localQuery.trim().isNotEmpty) {
+        _showAdvancedPanel = true;
+      }
+      _activePresetName = preset.name;
+      _recalculateMatchCount();
+    });
+  }
+
+  Future<void> _deletePreset(FilterPreset preset) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('프리셋 삭제'),
+        content: Text('\'${preset.name}\' 프리셋을 삭제할까요?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('취소'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: TextButton.styleFrom(foregroundColor: Colors.redAccent),
+            child: const Text('삭제'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    final updated = _presets.where((e) => e.name != preset.name).toList();
+    await FilterPresetStore.saveAll(updated);
+    if (!mounted) return;
+    setState(() {
+      _presets = updated;
+      if (_activePresetName == preset.name) {
+        _activePresetName = null;
+      }
+    });
   }
 
   @override
@@ -189,6 +283,7 @@ class _FilterPageState extends State<FilterPage> {
       _minPageController.clear();
       _maxPageController.clear();
       _localQueryController.clear();
+      _activePresetName = null;
       _recalculateMatchCount();
     });
   }
@@ -207,6 +302,7 @@ class _FilterPageState extends State<FilterPage> {
         child: Column(
           children: <Widget>[
             _buildHeaderBar(isDark, accent),
+            _buildPresetBar(isDark, accent),
             _buildActiveSummaryBar(isDark, accent),
             _buildTagSearchRow(isDark, accent),
             if (_showAdvancedPanel) _buildAdvancedPanel(isDark, accent),
@@ -298,6 +394,119 @@ class _FilterPageState extends State<FilterPage> {
             child: const Text('적용', style: TextStyle(fontSize: 13)),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildPresetBar(bool isDark, Color accent) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            InkWell(
+              onTap: _saveCurrentPreset,
+              borderRadius: BorderRadius.circular(16),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: accent.withValues(alpha: 0.55),
+                    width: 1,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.bookmark_add_outlined, size: 14, color: accent),
+                    const SizedBox(width: 4),
+                    Text(
+                      '프리셋 저장',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: accent,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (_presets.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: Text(
+                  '저장된 프리셋 없음',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: isDark ? Colors.grey[500] : Colors.grey[600],
+                  ),
+                ),
+              )
+            else
+              ..._presets.map((preset) {
+                final isActive = _activePresetName == preset.name;
+                final chipColor = isActive
+                    ? accent
+                    : (isDark ? Colors.grey[400]! : Colors.grey[700]!);
+                return Padding(
+                  padding: const EdgeInsets.only(left: 6),
+                  child: InkWell(
+                    onTap: () => _applySelectedPreset(preset),
+                    onLongPress: () => _deletePreset(preset),
+                    borderRadius: BorderRadius.circular(16),
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(10, 5, 6, 5),
+                      decoration: BoxDecoration(
+                        color: isActive
+                            ? accent.withValues(alpha: 0.2)
+                            : (isDark
+                                ? Colors.white.withValues(alpha: 0.06)
+                                : Colors.black.withValues(alpha: 0.05)),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: isActive
+                              ? accent
+                              : (isDark ? Colors.white24 : Colors.black26),
+                          width: 1,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            preset.name,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight:
+                                  isActive ? FontWeight.bold : FontWeight.w500,
+                              color: isActive
+                                  ? (isDark ? Colors.white : accent)
+                                  : (isDark ? Colors.white70 : Colors.black87),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          GestureDetector(
+                            onTap: () => _deletePreset(preset),
+                            child: Icon(
+                              Icons.close,
+                              size: 14,
+                              color: chipColor,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              }),
+          ],
+        ),
       ),
     );
   }
@@ -782,8 +991,8 @@ class _FilterPageState extends State<FilterPage> {
   Widget _buildBatchAndOptionControls(Color accent) {
     return Wrap(
       alignment: WrapAlignment.center,
-      spacing: 4.0,
-      runSpacing: -8.0,
+      spacing: 6.0,
+      runSpacing: 4.0,
       children: <Widget>[
         ActionChip(
           label: Text(
@@ -794,6 +1003,7 @@ class _FilterPageState extends State<FilterPage> {
           onPressed: () {
             setState(() {
               c.clearTags();
+              _activePresetName = null;
               _recalculateMatchCount();
             });
           },
@@ -810,17 +1020,6 @@ class _FilterPageState extends State<FilterPage> {
             setState(() {
               c.isOr = value;
               _recalculateMatchCount();
-            });
-          },
-        ),
-        FilterChip(
-          label: const Text('인기순 정렬', style: TextStyle(fontSize: 12)),
-          selected: c.isPopulationSort,
-          selectedColor: accent.withValues(alpha: 0.25),
-          visualDensity: VisualDensity.compact,
-          onSelected: (bool value) {
-            setState(() {
-              c.isPopulationSort = value;
             });
           },
         ),
@@ -874,6 +1073,68 @@ Widget _groupAvatarIcon(String group) {
         group[0].toUpperCase(),
         style: const TextStyle(color: Colors.white, fontSize: 12),
       );
+  }
+}
+
+class _PresetNameDialog extends StatefulWidget {
+  final String initialName;
+
+  const _PresetNameDialog({required this.initialName});
+
+  @override
+  State<_PresetNameDialog> createState() => _PresetNameDialogState();
+}
+
+class _PresetNameDialogState extends State<_PresetNameDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialName);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('필터 프리셋 저장'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        maxLength: 24,
+        decoration: const InputDecoration(
+          hintText: '프리셋 이름 입력',
+          border: OutlineInputBorder(),
+          isDense: true,
+        ),
+        onSubmitted: (v) {
+          if (v.trim().isNotEmpty) {
+            Navigator.of(context).pop(v.trim());
+          }
+        },
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('취소'),
+        ),
+        ElevatedButton(
+          onPressed: () {
+            final trimmed = _controller.text.trim();
+            if (trimmed.isNotEmpty) {
+              Navigator.of(context).pop(trimmed);
+            }
+          },
+          child: const Text('저장'),
+        ),
+      ],
+    );
   }
 }
 

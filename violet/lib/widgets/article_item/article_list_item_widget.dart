@@ -15,6 +15,7 @@ import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
 import 'package:violet/component/hentai.dart';
 import 'package:violet/component/hitomi/hybrid_loader.dart';
+import 'package:violet/database/query.dart';
 import 'package:violet/database/user/bookmark.dart';
 import 'package:violet/database/user/record.dart';
 import 'package:violet/locale/locale.dart' as locale;
@@ -81,38 +82,37 @@ class _ArticleListItemWidgetState extends State<ArticleListItemWidget>
     updateIdOnlyArticle();
   }
 
+  bool _isIncompleteQueryResult(QueryResult qr) {
+    final res = qr.result;
+    if (res.keys.length == 1 && res.keys.lastOrNull == 'Id') return true;
+    return HybridLoader.isIncompleteMetadata(qr);
+  }
+
   // This checks QueryResult then do idQueryWeb
-  // when QueryResult keys was only exists 'Id'
+  // when QueryResult is id-only or missing metadata
   updateIdOnlyArticle() async {
-    // When queryResult is only id
-    if (c.articleListItem.queryResult.result.keys.length == 1 &&
-        c.articleListItem.queryResult.result.keys.lastOrNull == 'Id') {
-      final query = await HentaiManager.idQueryWeb(
-        '${c.articleListItem.queryResult.id()}',
-      );
+    if (_isIncompleteQueryResult(c.articleListItem.queryResult)) {
+      try {
+        final query = await HentaiManager.idQueryWeb(
+          '${c.articleListItem.queryResult.id()}',
+        );
+        if (_isIncompleteQueryResult(query)) return;
 
-      // 원본 queryResult의 result 맵도 최신 메타데이터로 갱신 (부모 화면/FilterPage와 동기화)
-      c.articleListItem.queryResult.result.addAll(query.result);
-      HybridLoader.cacheMetadata(query);
+        // 원본 queryResult의 result 맵도 최신 메타데이터로 갱신 (부모 화면/FilterPage와 동기화)
+        c.articleListItem.queryResult.result.addAll(query.result);
+        HybridLoader.cacheMetadata(c.articleListItem.queryResult);
 
-      // Update ArticleListItem to new
-      data = ArticleListItem.fromJson({
-        ...c.articleListItem.toJson(),
-        'queryResult': query,
-      });
+        if (!mounted || c.disposed) return;
 
-      // Swap data of new
-      c.dispose();
-      c = ArticleListItemWidgetController(data);
+        c.currentQueryResult.value = c.articleListItem.queryResult;
+        c.initTexts();
+        c.setProvider();
 
-      // Swap local ArticleListItemWidgetController
-      // https://stackoverflow.com/questions/67250736/flutter-getx-how-to-remove-initialized-controller-every-time-we-navigate-to-oth
-      Get.delete<ArticleListItemWidgetController>(tag: getxId, force: true);
-      Get.put(c, tag: getxId);
-
-      setState(() {
-        _shouldReload = true;
-      });
+        setState(() {
+          _shouldReload = true;
+          _shouldReloadCachedBuildWidget = true;
+        });
+      } catch (_) {}
     }
   }
 

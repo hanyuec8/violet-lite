@@ -42,11 +42,18 @@ Future showArticleInfoRaw({
 }) async {
   final id = queryResult.id();
   final hasNoValidQuery =
-      queryResult.result.keys.length == 1 &&
-      queryResult.result.keys.lastOrNull == 'Id';
+      (queryResult.result.keys.length == 1 &&
+          queryResult.result.keys.lastOrNull == 'Id') ||
+      HybridLoader.isIncompleteMetadata(queryResult);
 
   if (hasNoValidQuery) {
-    queryResult = await HentaiManager.idQueryWeb('$id');
+    try {
+      final fetched = await HentaiManager.idQueryWeb('$id');
+      if (!HybridLoader.isIncompleteMetadata(fetched)) {
+        queryResult = fetched;
+        HybridLoader.cacheMetadata(queryResult);
+      }
+    } catch (_) {}
   }
 
   // 메타데이터 보강, 이미지 프로바이더 생성, 북마크 상태 조회를 병렬로 수행하여 진입 지연을 최소화합니다.

@@ -21,6 +21,20 @@ class PatchModel {
 
 final patches = [
   PatchModel(
+    dateTime: DateTime(2026, 12, 2),
+    version: '2.2.12 Patch',
+    contents: [
+      'Bookmarks: added tag filter presets and fixed deselect-all and repeated tag fetch issues',
+      'Search & Navigation: added type: search support, improved tag: autocomplete and filtering accuracy, fixed artist detail language refresh and E-Hentai metadata/preview loading',
+      'Viewer: added bounded auto-refresh recovery with latest URL reissuance on image load failure',
+    ],
+    contentsKorean: [
+      '북마크: 태그 필터 프리셋 저장·적용 기능 추가, 모두 선택해제 및 태그 로딩 반복 오류 수정',
+      '검색 및 탐색: type: 검색 지원, tag: 자동완성 및 정밀 필터링 강화, 작가 상세 언어 전환 갱신과 E-Hentai 메타데이터·미리보기 로딩 수정',
+      '뷰어: 이미지 로딩 실패 시 자동 새로고침 복구 및 최신 URL 재발급 개선',
+    ],
+  ),
+  PatchModel(
     dateTime: DateTime(2026, 11, 28),
     version: '2.2.11 Patch',
     contents: [
@@ -44,11 +58,11 @@ final patches = [
     dateTime: DateTime(2026, 11, 27),
     version: '2.2.9 Patch',
     contents: [
-      'Performance & Stability: migrated Dart logic to native Rust with hardened async and data integrity',
+      'Performance & Stability: migrated core Dart logic to native Rust with hardened async and data integrity',
       'Download: added batch ID enqueueing, pre-validation for non-existent IDs, double-tap ID copy, and multi-select batch actions',
     ],
     contentsKorean: [
-      '성능 및 안정성: dart를 Rust 네이티브로 이관하고 비동기·데이터 무결성 강화',
+      '성능 및 안정성: 핵심 Dart 로직을 Rust 네이티브로 이관하고 비동기 및 데이터 무결성 강화',
       '다운로드: 여러 작품 번호 일괄 추가, 미존재 품번 사전 검증, 카드 ID 더블탭 복사 및 다중 선택 일괄 관리 추가',
     ],
   ),
@@ -57,11 +71,11 @@ final patches = [
     version: '2.2.8 Patch',
     contents: [
       'Download: restored the download manager tab, queue controls, and download settings',
-      'UI & Badge: updated article source badges and enhanced detection accuracy',
+      'UI & Badge: updated article source badges and improved detection accuracy',
     ],
     contentsKorean: [
       '다운로드: 다운로드 매니저 탭 및 큐 추가 기능, 다운로드 설정 복원',
-      'UI 및 배지: 작품 배지 표기 정립 및 판정 정확도 개선',
+      'UI 및 배지: 작품 출처 배지 표기 정립 및 판정 정확도 개선',
     ],
   ),
   PatchModel(
@@ -69,36 +83,36 @@ final patches = [
     version: '2.2.7 Patch',
     contents: [
       'Search & Navigation: fixed last-viewed article position reset issue on main feed',
-      'Dialogue Search: added scoped condition filtering (tag autocomplete, range/negative operators)',
+      'Dialogue Search: added scoped condition filtering with tag autocomplete and range/negative operators',
       'Bookmarks: fixed select-all behavior in bookmark folder edit mode',
     ],
     contentsKorean: [
-      '검색 및 탐색: 메인 피드 마지막으로 본 작품 위치 자동 저장 초기화 이슈 해결',
+      '검색 및 탐색: 메인 피드 마지막으로 본 작품 위치 자동 저장 초기화 오류 수정',
       '대사 검색: 작품 조건 필터링 추가(태그 자동완성, 범위/부정 연산자 지원)',
-      '북마크: 북마크 폴더에서 전체 선택 동작 안정화 버그 해결',
+      '북마크: 북마크 폴더 편집 모드 전체 선택 동작 오류 수정',
     ],
   ),
   PatchModel(
     dateTime: DateTime(2026, 11, 17),
     version: '2.2.6 Patch',
     contents: [
-      'Search & Filter: supported article ID exclusion and conditional filtering (range, comparison operators), stabilized query handling and hybrid loader',
-      'UI & UX: added infinite scroll and language sync to artist article list, improved preview dots indicator with horizontal scrolling and auto-alignment',
+      'Search & Filter: added article ID exclusion and conditional filtering, stabilized query handling and hybrid loader',
+      'UI & UX: added infinite scroll and language sync to artist article list, improved preview dots indicator alignment',
     ],
     contentsKorean: [
-      '검색 및 필터: 품번(ID) 제외 태그 및 조건 검색(범위, 비교 연산자) 지원, 검색 쿼리 및 하이브리드 인덱스 안정화',
-      'UI 및 UX: 작가 상세 더보기 목록 무한 스크롤 및 언어 연동, 작품 미리보기 도트 인디케이터 가로 스크롤 및 자동 정렬 개선',
+      '검색 및 필터: 품번 제외 태그 및 조건 검색 지원, 검색 쿼리 및 하이브리드 로더 안정화',
+      'UI 및 UX: 작가 상세 목록 무한 스크롤 및 언어 연동 추가, 미리보기 도트 인디케이터 자동 정렬 개선',
     ],
   ),
   PatchModel(
     dateTime: DateTime(2026, 11, 15),
     version: '2.2.5 Patch',
     contents: [
-      'Dialogue Search: added on-device Korean dialogue search (Rust FFI) and auto-restorer for Korean-English typos',
+      'Dialogue Search: added on-device Korean dialogue search via Rust FFI and Hangul-English typo auto-restoration',
       'Optimization: added 100MB image disk cache budget management and page count filtering in bookmarks',
     ],
     contentsKorean: [
-      '대사 검색: 모바일 온디바이스 한국어 대사 검색(Rust FFI) 및 한글 2벌식 영타 오타 자동 복원 탑재',
+      '대사 검색: 온디바이스 한국어 대사 검색(Rust FFI) 및 한영 오타 자동 복원 추가',
       '최적화: 이미지 디스크 캐시 100MB 상한 자동 제어 및 북마크 페이지 수 필터링 지원',
     ],
   ),
@@ -108,13 +122,13 @@ final patches = [
     isMajor: true,
     contents: [
       'Core: migrated Nozomi parser and dHash similarity engine to Rust FFI',
-      'Performance & Stability: fixed network timeouts, memory/resource leaks, and offloaded clustering to background isolate',
-      'UI: updated app launcher/in-app logos and replaced legacy download feature with upcoming translation button',
+      'Performance & Stability: fixed network timeouts and resource leaks, offloaded clustering to background isolate',
+      'UI: applied new app icon and logo, replaced legacy download button with upcoming translation button',
     ],
     contentsKorean: [
-      '코어: Nozomi 파서 및 dHash 이미지 유사도 엔진을 Rust FFI로 전환하여 처리 속도 대폭 개선',
-      '안정성 및 성능: 네트워크 타임아웃·리소스 누수 수정, 대용량 사전 에셋 분리 및 백그라운드 캐싱 최적화',
-      'UI: 신규 앱 아이콘·로고 적용 및 기존 다운로드 기능을 제거하고 번역 버튼(추후 업데이트 예정)으로 개편',
+      '코어: Nozomi 파서 및 dHash 이미지 유사도 엔진을 Rust FFI로 이관하여 처리 속도 개선',
+      '성능 및 안정성: 네트워크 타임아웃 및 리소스 누수 수정, 대용량 사전 에셋 분리 및 백그라운드 캐싱 최적화',
+      'UI: 신규 앱 아이콘 및 로고 적용, 기존 다운로드 버튼을 번역 버튼으로 개편',
     ],
   ),
   PatchModel(

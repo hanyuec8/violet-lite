@@ -151,6 +151,44 @@ class HentaiManager {
     return SearchResult(results: [QueryResult(result: meta)], offset: -1);
   }
 
+  static QueryResult _ehArticleToQueryResult(
+    int id,
+    String hash,
+    EHArticle articleEh,
+  ) {
+    final tags = <String>[
+      if (articleEh.female != null) ...articleEh.female!.map((t) => 'female:$t'),
+      if (articleEh.male != null) ...articleEh.male!.map((t) => 'male:$t'),
+      if (articleEh.misc != null) ...articleEh.misc!,
+    ];
+
+    final langRaw = articleEh.languages?.isNotEmpty == true
+        ? articleEh.languages!.first
+        : articleEh.language;
+    final cleanLang = langRaw
+        .replaceAll(RegExp(r'\s*TR\s*$'), '')
+        .trim()
+        .toLowerCase();
+
+    final meta = <String, dynamic>{
+      'Id': id,
+      'EHash': hash,
+      'Title': articleEh.title,
+      'Artists': _encodePipeValues(articleEh.artist) ?? 'N/A',
+      'Groups': _encodePipeValues(articleEh.group),
+      'Characters': _encodePipeValues(articleEh.character),
+      'Series': _encodePipeValues(articleEh.parody),
+      'Tags': _encodePipeValues(tags),
+      'Language': cleanLang.isNotEmpty ? cleanLang : 'N/A',
+      'Published': articleEh.posted,
+      'Files': articleEh.length,
+      'Thumbnail': articleEh.thumbnail,
+      'source': 'violet',
+    };
+
+    return QueryResult(result: meta);
+  }
+
   static Future<SearchResult> idSearchEhentai(String what) async {
     final id = int.parse(what);
     final hash = await tryGetEhHash(id, false);
@@ -158,14 +196,10 @@ class HentaiManager {
       'https://e-hentai.org/g/$id/$hash/?p=0&inline_set=ts_m',
     );
     final articleEh = EHParser.parseArticleData(html);
-    final meta = {
-      'Id': id,
-      'EHash': hash,
-      'Title': articleEh.title,
-      'Artists': articleEh.artist?.join('|') ?? 'N/A',
-    };
-
-    return SearchResult(results: [QueryResult(result: meta)], offset: -1);
+    return SearchResult(
+      results: [_ehArticleToQueryResult(id, hash, articleEh)],
+      offset: -1,
+    );
   }
 
   static Future<SearchResult> idSearchExhentai(String what) async {
@@ -175,14 +209,10 @@ class HentaiManager {
       'https://exhentai.org/g/$id/$hash/?p=0&inline_set=ts_m',
     );
     final articleEh = EHParser.parseArticleData(html);
-    final meta = {
-      'Id': id,
-      'EHash': hash,
-      'Title': articleEh.title,
-      'Artists': articleEh.artist?.join('|') ?? 'N/A',
-    };
-
-    return SearchResult(results: [QueryResult(result: meta)], offset: -1);
+    return SearchResult(
+      results: [_ehArticleToQueryResult(id, hash, articleEh)],
+      offset: -1,
+    );
   }
 
   // static double _latestSeed = 0;
@@ -351,33 +381,31 @@ class HentaiManager {
   }
 
   static Future<QueryResult> idQueryEhentai(String id) async {
-    final hash = await tryGetEhHash(int.parse(id), false);
+    final intId = int.parse(id);
+    final hash = await tryGetEhHash(intId, false);
     final html = await EHSession.requestString(
       'https://e-hentai.org/g/$id/$hash/?p=0&inline_set=ts_m',
     );
     final articleEh = EHParser.parseArticleData(html);
-    final meta = {
-      'Id': int.parse(id),
-      'EHash': hash,
-      'Title': articleEh.title,
-      'Artists': articleEh.artist?.join('|') ?? 'N/A',
-    };
-    return QueryResult(result: meta);
+    return _ehArticleToQueryResult(intId, hash, articleEh);
   }
 
   static Future<QueryResult> idQueryExhentai(String id) async {
-    final hash = await tryGetEhHash(int.parse(id), true);
+    final intId = int.parse(id);
+    final hash = await tryGetEhHash(intId, true);
     final html = await EHSession.requestString(
       'https://exhentai.org/g/$id/$hash/?p=0&inline_set=ts_m',
     );
     final articleEh = EHParser.parseArticleData(html);
-    final meta = {
-      'Id': int.parse(id),
-      'EHash': hash,
-      'Title': articleEh.title,
-      'Artists': articleEh.artist?.join('|') ?? 'N/A',
-    };
-    return QueryResult(result: meta);
+    return _ehArticleToQueryResult(intId, hash, articleEh);
+  }
+
+  static Future<QueryResult> idQueryEhOnly(String id) async {
+    try {
+      return await idQueryEhentai(id);
+    } catch (_) {
+      return await idQueryExhentai(id);
+    }
   }
 
   static Future<VioletImageProvider> getImageProvider(QueryResult qr) async {

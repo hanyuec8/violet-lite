@@ -43,17 +43,22 @@ class ArticleInfo {
     bool lockRead = false,
   }) {
     var artist =
-        (queryResult.artists() as String)
+        (queryResult.artists()?.toString() ?? 'N/A')
             .split('|')
             .firstWhereOrNull((e) => e.isNotEmpty) ??
         'N/A';
 
     if (artist == 'N/A') {
-      final group = _firstPipeValue(queryResult.groups());
+      final group = _firstPipeValue(queryResult.groups()?.toString());
       if (group != '') artist = group;
     }
 
-    var title = HtmlUnescape().convert(queryResult.title());
+    final rawTitle = queryResult.title()?.toString();
+    var title = HtmlUnescape().convert(
+      (rawTitle == null || rawTitle.isEmpty)
+          ? '#${queryResult.id()}'
+          : rawTitle,
+    );
 
     return ArticleInfo(
       artist: artist,

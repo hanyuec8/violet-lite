@@ -18,6 +18,7 @@ import 'package:violet/log/log.dart';
 import 'package:violet/pages/viewer/others/preload_page_view.dart';
 import 'package:violet/pages/viewer/others/scrollable_positioned_list/scrollable_positioned_list.dart';
 import 'package:violet/pages/viewer/viewer_page_provider.dart';
+import 'package:violet/script/script_manager.dart';
 import 'package:violet/server/violet.dart';
 import 'package:violet/settings/settings.dart';
 import 'package:violet/widgets/article_item/image_provider_manager.dart';
@@ -140,7 +141,7 @@ class ViewerController extends GetxController {
   late List<double> estimatedImgHeight;
   late List<double> realImgHeight;
   late List<double> realImgWidth;
-  late List<Key> imgKeys;
+  late RxList<Key> imgKeys;
   late List<bool> loadingEstimaed;
 
   /// this variable used in [vertical_viewer_page]
@@ -177,7 +178,7 @@ class ViewerController extends GetxController {
     imgKeys = List<Key>.generate(
       provider.uris.length,
       (index) => ValueKey('img_$index'),
-    );
+    ).obs;
     loadingEstimaed = List<bool>.filled(maxPage, false);
   }
 
@@ -385,5 +386,44 @@ class ViewerController extends GetxController {
         }
       }
     }
+  }
+
+  Future<void> refreshPageImage(int index) async {
+    if (index < 0 || index >= maxPage) return;
+    final oldUrl = urlCache[index]?.value;
+    if (oldUrl != null && oldUrl.isNotEmpty) {
+      clearMemoryImageCache(oldUrl);
+      try {
+        await clearDiskCachedImage(oldUrl);
+      } catch (_) {}
+    }
+    try {
+      await ScriptManager.refresh();
+    } catch (_) {}
+    try {
+      if (provider.useProvider && provider.provider != null) {
+        if (ProviderManager.isExists(articleId)) {
+          await ProviderManager.refresh(
+            articleId,
+            List<bool>.generate(maxPage, (i) => !isImageLoaded[i]),
+          );
+        } else if (provider.provider!.isRefreshable()) {
+          await provider.provider!.refresh();
+        }
+        final newUrl = await provider.provider!.getImageUrl(index);
+        final newHeader = await provider.provider!.getHeader(index);
+        headerCache[index] = newHeader;
+        if (urlCache[index] == null) {
+          urlCache[index] = RxString(newUrl);
+        } else {
+          urlCache[index]!.value = newUrl;
+        }
+      }
+    } catch (e, st) {
+      Logger.error('[viewer-refreshPageImage] E: $e\n$st');
+    }
+    imgKeys[index] = ValueKey(
+      'img_${index}_${DateTime.now().millisecondsSinceEpoch}',
+    );
   }
 }

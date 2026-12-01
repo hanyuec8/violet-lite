@@ -365,7 +365,22 @@ pub fn parse_eh_image_address_sync(html: String) -> Result<String, String> {
 }
 
 fn extract_eh_thumbnail_from_style(style: &str) -> Option<String> {
-    for prefix in ["https://s.exhentai.org/", "https://s.ehgt.org/", "https://exhentai.org/", "https://ehgt.org/"] {
+    if let Some(url_start) = style.find("url(") {
+        let after = &style[url_start + 4..];
+        let trimmed = after.trim_start_matches(['"', '\'', ' ']);
+        if let Some(end) = trimmed.find([')', '"', '\'']) {
+            let candidate = trimmed[..end].trim();
+            if candidate.starts_with("https://") || candidate.starts_with("http://") {
+                return Some(candidate.to_string());
+            }
+        }
+    }
+    for prefix in [
+        "https://s.exhentai.org/",
+        "https://s.ehgt.org/",
+        "https://exhentai.org/",
+        "https://ehgt.org/",
+    ] {
         if let Some(start) = style.find(prefix) {
             let tail = &style[start..];
             let end = tail.find(')').unwrap_or(tail.len());

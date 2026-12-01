@@ -12,6 +12,7 @@ import 'package:provider/provider.dart';
 import 'package:violet/model/article_info.dart';
 import 'package:violet/settings/settings.dart';
 import 'package:violet/widgets/article_item/image_provider_manager.dart';
+import 'package:violet/component/app_cache_manager.dart';
 import 'package:violet/widgets/article_item/thumbnail_view_page.dart';
 
 class SimpleInfoWidget extends StatelessWidget {
@@ -99,6 +100,7 @@ class SimpleInfoWidget extends StatelessWidget {
     final size = thumbnailSize();
     return data.thumbnail != null
         ? CachedNetworkImage(
+            cacheManager: AppCacheManager.thumbCacheManager,
             imageUrl: data.thumbnail ?? '',
             fit: BoxFit.cover,
             httpHeaders: data.headers,

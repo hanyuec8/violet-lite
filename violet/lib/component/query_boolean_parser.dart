@@ -500,10 +500,14 @@ class _ItemMatchContext {
           return upl == val || upl == valSpaced;
         case 'type':
           final tp = (item.type() ?? '').toString().toLowerCase().trim();
-          return tp == val || tp == valSpaced;
+          final tpCompact = tp.replaceAll(RegExp(r'[\s_]+'), '');
+          final valCompact = val.replaceAll(RegExp(r'[\s_]+'), '');
+          return tp == val || tp == valSpaced || tpCompact == valCompact;
         case 'class':
           final cls = (item.classname() ?? '').toString().toLowerCase().trim();
-          return cls == val || cls == valSpaced;
+          final clsCompact = cls.replaceAll(RegExp(r'[\s_]+'), '');
+          final valCompact = val.replaceAll(RegExp(r'[\s_]+'), '');
+          return cls == val || cls == valSpaced || clsCompact == valCompact;
         case 'lang':
         case 'language':
           final targetLang = _normalizeLang(val);

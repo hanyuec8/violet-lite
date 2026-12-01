@@ -150,18 +150,22 @@ class ArticleListItemWidgetController extends GetxController {
 
   void initTexts() {
     final qr = currentQueryResult.value;
-    var a = (qr.artists() as String)
+    final rawArtists = qr.artists()?.toString() ?? 'N/A';
+    var a = rawArtists
         .split('|')
         .where((x) => x.isNotEmpty)
         .join(',');
 
-    if (a == 'N/A') {
-      var group = _firstPipeValue(qr.groups());
+    if (a.isEmpty || a == 'N/A') {
+      var group = _firstPipeValue(qr.groups()?.toString());
       if (group != '') a = group;
     }
     artistRx.value = a;
 
-    titleRx.value = HtmlUnescape().convert(qr.title());
+    final rawTitle = qr.title()?.toString();
+    titleRx.value = HtmlUnescape().convert(
+      (rawTitle == null || rawTitle.isEmpty) ? '#${qr.id()}' : rawTitle,
+    );
     dateTimeRx.value = qr.getDateTime() != null
         ? DateFormat(
             'yyyy/MM/dd HH:mm',
@@ -170,11 +174,13 @@ class ArticleListItemWidgetController extends GetxController {
   }
 
   Future<void> setProvider() async {
-    final provider = await getImageProvider(currentQueryResult.value);
+    try {
+      final provider = await getImageProvider(currentQueryResult.value);
 
-    thumbnail.value = await provider.getThumbnailUrl();
-    headers.value = await provider.getHeader(0);
-    imageCount.value = provider.length();
+      thumbnail.value = await provider.getThumbnailUrl();
+      headers.value = await provider.getHeader(0);
+      imageCount.value = provider.length();
+    } catch (_) {}
   }
 
   String _firstPipeValue(String? value) {

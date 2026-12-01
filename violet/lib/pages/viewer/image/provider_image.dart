@@ -54,6 +54,10 @@ class ProviderImage extends StatefulWidget {
 class _ProviderImageState extends State<ProviderImage> {
   late final ViewerController c;
   bool _loaded = false;
+  bool _isRefreshing = false;
+  bool _autoRefreshScheduled = false;
+  int _autoRefreshAttempts = 0;
+  static const int _maxAutoRefreshAttempts = 2;
 
   @override
   void initState() {
@@ -74,8 +78,8 @@ class _ProviderImageState extends State<ProviderImage> {
       key: widget.imgKey,
       headers: widget.imgHeader,
       cacheMaxAge: AppCacheManager.viewerCacheMaxAge,
-      retries: 100,
-      timeRetry: const Duration(milliseconds: 300),
+      retries: 8,
+      timeRetry: const Duration(milliseconds: 400),
       fit: BoxFit.cover,
       filterQuality: SettingsWrapper.imageQuality,
       clearMemoryCacheWhenDispose: true,
@@ -104,28 +108,65 @@ class _ProviderImageState extends State<ProviderImage> {
     );
   }
 
+  Future<void> _handleManualRefresh() async {
+    if (_isRefreshing) return;
+    _autoRefreshAttempts = 0;
+    _autoRefreshScheduled = false;
+    setState(() {
+      _isRefreshing = true;
+    });
+    await c.refreshPageImage(widget.index);
+    if (mounted) {
+      setState(() {
+        _isRefreshing = false;
+      });
+    }
+  }
+
+  void _scheduleAutoRefresh() {
+    if (_autoRefreshScheduled ||
+        _isRefreshing ||
+        _autoRefreshAttempts >= _maxAutoRefreshAttempts) {
+      return;
+    }
+    _autoRefreshScheduled = true;
+    _autoRefreshAttempts++;
+    final attempt = _autoRefreshAttempts;
+    Future.delayed(Duration(milliseconds: 400 * attempt), () async {
+      if (!mounted || !c.onSession.value) return;
+      await c.refreshPageImage(widget.index);
+      if (mounted) {
+        setState(() {
+          _autoRefreshScheduled = false;
+        });
+      }
+    });
+  }
+
   Widget _loadStateChanged(ExtendedImageState state) {
     if (state.extendedImageLoadState == LoadState.failed) {
       Logger.error(
         '[viewer-provider_image] URL: ${widget.imgUrl}\nE: ${state.lastException}',
       );
-      state.reLoadImage();
+      _scheduleAutoRefresh();
 
-      final iconButton = IconButton(
-        icon: Icon(Icons.refresh, color: Settings.majorColor.value),
-        onPressed: () => setState(() {
-          c.imgKeys[widget.index] = ValueKey(
-            'img_${widget.index}_${DateTime.now().millisecondsSinceEpoch}',
-          );
-        }),
-      );
+      final Widget centerChild = (_isRefreshing || _autoRefreshScheduled)
+          ? const SizedBox(
+              width: 28,
+              height: 28,
+              child: CircularProgressIndicator(strokeWidth: 2.5),
+            )
+          : IconButton(
+              icon: Icon(Icons.refresh, color: Settings.majorColor.value),
+              onPressed: _handleManualRefresh,
+            );
 
       return SizedBox(
         height: c.estimatedImgHeight[widget.index] != 0
             ? c.estimatedImgHeight[widget.index]
             : 300,
         child: Center(
-          child: SizedBox(width: 50, height: 50, child: iconButton),
+          child: SizedBox(width: 50, height: 50, child: centerChild),
         ),
       );
     }

@@ -1,12 +1,93 @@
 // This source code is a part of Project Violet.
 // Copyright (C) 2020-2024. violet-team. Licensed under the Apache-2.0 License.
 
-import 'package:violet/component/hitomi/population.dart';
+import 'dart:convert';
+
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:violet/component/local_article_filter.dart';
 import 'package:violet/database/query.dart';
 import 'package:violet/settings/settings.dart';
 
 enum TagFilterState { none, include, exclude }
+
+class FilterPreset {
+  final String name;
+  final List<String> includedTags;
+  final List<String> excludedTags;
+  final bool isOr;
+  final bool isPopulationSort;
+  final int? minPages;
+  final int? maxPages;
+  final String localQuery;
+
+  const FilterPreset({
+    required this.name,
+    this.includedTags = const [],
+    this.excludedTags = const [],
+    this.isOr = false,
+    this.isPopulationSort = false,
+    this.minPages,
+    this.maxPages,
+    this.localQuery = '',
+  });
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'includedTags': includedTags,
+        'excludedTags': excludedTags,
+        'isOr': isOr,
+        'isPopulationSort': isPopulationSort,
+        'minPages': minPages,
+        'maxPages': maxPages,
+        'localQuery': localQuery,
+      };
+
+  factory FilterPreset.fromJson(Map<String, dynamic> json) {
+    return FilterPreset(
+      name: (json['name'] as String? ?? '').trim(),
+      includedTags: (json['includedTags'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .where((e) => e.isNotEmpty)
+          .toList(),
+      excludedTags: (json['excludedTags'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .where((e) => e.isNotEmpty)
+          .toList(),
+      isOr: json['isOr'] == true,
+      isPopulationSort: json['isPopulationSort'] == true,
+      minPages: json['minPages'] is int ? json['minPages'] as int : null,
+      maxPages: json['maxPages'] is int ? json['maxPages'] as int : null,
+      localQuery: (json['localQuery'] as String? ?? '').trim(),
+    );
+  }
+}
+
+class FilterPresetStore {
+  static const String _prefsKey = 'filter_presets_v1';
+
+  static Future<List<FilterPreset>> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_prefsKey);
+    if (raw == null || raw.trim().isEmpty) return const [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const [];
+      return decoded
+          .whereType<Map>()
+          .map((e) => FilterPreset.fromJson(Map<String, dynamic>.from(e)))
+          .where((e) => e.name.isNotEmpty)
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static Future<void> saveAll(List<FilterPreset> presets) async {
+    final prefs = await SharedPreferences.getInstance();
+    final encoded = jsonEncode(presets.map((e) => e.toJson()).toList());
+    await prefs.setString(_prefsKey, encoded);
+  }
+}
 
 class FilterController {
   var isOr = false;
@@ -112,6 +193,34 @@ class FilterController {
     localQuery = '';
   }
 
+  FilterPreset toPreset(String name) {
+    return FilterPreset(
+      name: name.trim(),
+      includedTags: List<String>.from(includedTagKeys),
+      excludedTags: List<String>.from(excludedTagKeys),
+      isOr: isOr,
+      isPopulationSort: isPopulationSort,
+      minPages: minPages,
+      maxPages: maxPages,
+      localQuery: localQuery.trim(),
+    );
+  }
+
+  void applyPreset(FilterPreset preset) {
+    clearTags();
+    for (final key in preset.includedTags) {
+      setTagState(key, TagFilterState.include);
+    }
+    for (final key in preset.excludedTags) {
+      setTagState(key, TagFilterState.exclude);
+    }
+    isOr = preset.isOr;
+    isPopulationSort = preset.isPopulationSort;
+    minPages = preset.minPages;
+    maxPages = preset.maxPages;
+    localQuery = preset.localQuery;
+  }
+
   FilterController({this.heroKey = 'searchtype'});
 
   bool _matchesTag(QueryResult element, String key) {
@@ -184,10 +293,6 @@ class FilterController {
         maxPages: maxPages,
         restoreTypos: Settings.enableHangulTypoRestore.value,
       );
-    }
-
-    if (isPopulationSort) {
-      Population.sortByPopulation(result);
     }
 
     return result;

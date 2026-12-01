@@ -4,6 +4,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:violet/component/app_cache_manager.dart';
 import 'package:violet/component/image_provider.dart';
 import 'package:violet/database/query.dart';
 import 'package:violet/util/iter_helper.dart';
@@ -109,7 +110,11 @@ class PreviewAreaWidget extends StatelessWidget {
       child: Stack(
         children: <Widget>[
           SizedBox.expand(
-            child: CachedNetworkImage(imageUrl: image, httpHeaders: headers),
+            child: CachedNetworkImage(
+              cacheManager: AppCacheManager.thumbCacheManager,
+              imageUrl: image,
+              httpHeaders: headers,
+            ),
           ),
           Align(
             alignment: Alignment.topCenter,

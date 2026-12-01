@@ -132,6 +132,7 @@ class ThumbnailImageWidget extends StatelessWidget {
         builder: (context, value, child) {
           return CachedNetworkImage(
             key: value.isEmpty ? null : ValueKey(value),
+            cacheManager: AppCacheManager.thumbCacheManager,
             memCacheWidth: Settings.useLowPerf.value ? 300 : null,
             imageUrl: thumbnail,
             fit: BoxFit.cover,

@@ -905,6 +905,22 @@ class HybridLoader {
             offset,
             count,
           );
+        case 'type':
+        case 'class':
+          if (effectiveLang != 'all') {
+            final ids = await HitomiNozomi.fetchGalleryIdsByOffset(
+              HitomiNozomi.getTypeIndexUrl(val, effectiveLang),
+              offset,
+              count,
+            );
+            if (ids.isNotEmpty) return ids;
+            if (explicitLang != null && explicitLang.isNotEmpty) return [];
+          }
+          return await HitomiNozomi.fetchGalleryIdsByOffset(
+            HitomiNozomi.getTypeIndexUrl(val, 'all'),
+            offset,
+            count,
+          );
         case 'tag':
         case 'female':
         case 'male':
@@ -1002,12 +1018,16 @@ class HybridLoader {
           if (RegExp(r'^(?:page|date|published)(?:>=|<=|==|>|<|=|:)').hasMatch(core)) {
             return false;
           }
+          if (core.startsWith('type:') || core.startsWith('class:')) {
+            return false;
+          }
           return true;
         })
         .join(' ');
     var q = filteredTokens
         .replaceAll(RegExp(r'[\(\)]'), ' ')
         .replaceAll(RegExp(r'\blang:', caseSensitive: false), 'language:')
+        .replaceAll(RegExp(r'(^|\s)tag:', caseSensitive: false), r'$1')
         .replaceAll('_', ' ')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
@@ -1357,6 +1377,22 @@ class HybridLoader {
     }
   }
 
+  static bool _isBlankOrNa(dynamic v) {
+    if (v == null) return true;
+    final s = v.toString().trim().toLowerCase();
+    return s.isEmpty || s == 'n/a' || s == 'na' || s == '||';
+  }
+
+  static bool isIncompleteMetadata(QueryResult qr) {
+    final title = qr.title()?.toString().trim();
+    final idStr = '#${qr.id()}';
+    return _isBlankOrNa(qr.tags()) &&
+        _isBlankOrNa(qr.artists()) &&
+        (title == null || title.isEmpty || title == idStr);
+  }
+
+  static bool _isIncompleteMetadata(QueryResult qr) => isIncompleteMetadata(qr);
+
   /// ids 목록 중 이미 ArticleCache(로컬 디스크)에 저장된 메타데이터를 일괄 조회
   static Future<Map<int, QueryResult>> getCachedMetadataBatch(
     List<int> ids,
@@ -1368,7 +1404,7 @@ class HybridLoader {
     final missingIds = <int>[];
     for (final id in ids) {
       final mem = _sessionMetadataCache[id];
-      if (mem != null) {
+      if (mem != null && !_isIncompleteMetadata(mem)) {
         result[id] = QueryResult(result: Map<String, dynamic>.from(mem.result));
       } else {
         missingIds.add(id);
@@ -1404,8 +1440,10 @@ class HybridLoader {
               map['is_hitomi_only'] = true;
             }
             final qr = QueryResult(result: map);
-            _sessionMetadataCache[id] = qr;
-            result[id] = qr;
+            if (!_isIncompleteMetadata(qr)) {
+              _sessionMetadataCache[id] = qr;
+              result[id] = qr;
+            }
           } catch (_) {}
         }
       }
@@ -1424,7 +1462,7 @@ class HybridLoader {
   /// 검색 목록에 필요한 핵심 메타데이터를 초고속 수집하는 경량 로더
   static Future<QueryResult> _idQueryHitomiFast(int id) async {
     final cached = _sessionMetadataCache[id];
-    if (cached != null) {
+    if (cached != null && !_isIncompleteMetadata(cached)) {
       return QueryResult(result: Map<String, dynamic>.from(cached.result));
     }
 
@@ -1512,7 +1550,22 @@ class HybridLoader {
     if (numericId != null && numericId > 0) {
       if (page > 1) return [];
       try {
-        final hitomiQr = await _idQueryHitomiFast(numericId);
+        var hitomiQr = await _idQueryHitomiFast(numericId);
+        final isHitomiEmpty =
+            hitomiQr.tags() == null &&
+            hitomiQr.artists() == null &&
+            (hitomiQr.title() == null || hitomiQr.title() == '#$numericId');
+        if (isHitomiEmpty) {
+          try {
+            final ehQr = await HentaiManager.idQueryEhOnly(
+              numericId.toString(),
+            ).timeout(const Duration(seconds: 10));
+            _sessionMetadataCache[numericId] = ehQr;
+            _sessionBadgeCache[numericId] = 'violet';
+            cacheMetadata(ehQr);
+            return [ehQr];
+          } catch (_) {}
+        }
         try {
           final db = await DataBaseManager.getInstance();
           if (db.db != null && db.db!.isOpen) {
@@ -2054,12 +2107,13 @@ class HybridLoader {
       merged.removeWhere((item) => Settings.isExcluded(item, currentQuery: pureQuery));
     }
 
-    // 복합 쿼리 및 OR/부정/품번/범위 조건 사후 정밀 검증 필터링 (2차 안전망)
+    // 복합 쿼리 및 OR/부정/품번/범위/네임스페이스 조건 사후 정밀 검증 필터링 (2차 안전망)
     final parsedPostFilterAst = QueryBooleanParser.parse(pureQuery);
     if (parsedPostFilterAst != null &&
         (QueryBooleanParser.containsOr(pureQuery) ||
             nonLangTokens.length > 1 ||
-            nonLangTokens.any(_isFilterOrNegativeToken))) {
+            nonLangTokens.any(_isFilterOrNegativeToken) ||
+            nonLangTokens.any((t) => t.contains(':')))) {
       QueryBoolNode? stripLangNodes(QueryBoolNode node) {
         switch (node) {
           case QueryTermNode(:final coreToken):

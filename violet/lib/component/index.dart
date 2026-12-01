@@ -464,7 +464,7 @@ class HentaiIndex {
       final nameCountsMap = activeGroupMap;
       // 1) TagTranslate를 통해 영문/한글 매칭 결과 추가 (번역명 포함)
       final transMatches = TagTranslate.containsTotal(name)
-          .where((e) => e.group! == group || (group == 'tag' && (e.group == 'female' || e.group == 'male')));
+          .where((e) => e.group! == group);
       for (final tag in transMatches) {
         final key = '${tag.group}:${tag.name}';
         if (!seen.contains(key)) {
@@ -543,7 +543,7 @@ class HentaiIndex {
         (activeGroupMap == null &&
             (tagCount == null || !tagCount!.containsKey(group)))) {
       final matches = TagTranslate.containsTotal(name)
-          .where((e) => e.group == group || (group == 'tag' && (e.group == 'female' || e.group == 'male')));
+          .where((e) => e.group == group);
       for (final tag in matches) {
         final key = '${tag.group}:${tag.name}';
         if (!seen.contains(key)) {

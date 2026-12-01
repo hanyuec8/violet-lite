@@ -74,14 +74,21 @@ class _GroupArticleListPageState extends State<GroupArticleListPage> {
 
   bool checkMode = false;
   bool checkModePre = false;
+  bool _isFilterOpening = false;
   List<int> checked = [];
   final Set<int> _fetchingIds = <int>{};
+  static final Set<int> _attemptedFetchIds = <int>{};
   void Function(int current, int total)? _activeProgressCallback;
 
   bool _isIdOnly(QueryResult qr) {
-    return (qr.result.keys.length == 1 && qr.result.containsKey('Id')) ||
-        (qr.tags() == null && qr.artists() == null && qr.title() == null) ||
-        (_filterController.hasActivePageFilter && qr.files() == null);
+    if (qr.result.keys.length == 1 && qr.result.containsKey('Id')) return true;
+    final title = qr.title()?.toString().trim();
+    if ((title == null || title.isEmpty || title == '#${qr.id()}') &&
+        qr.tags() == null &&
+        qr.artists() == null) {
+      return true;
+    }
+    return _filterController.hasActivePageFilter && qr.files() == null;
   }
 
   Future<void> _fetchIdOnlyItems(
@@ -172,8 +179,8 @@ class _GroupArticleListPageState extends State<GroupArticleListPage> {
               onTimeout: () => item,
             );
             if (_isIdOnly(res)) {
-              res = await HentaiManager.idQueryWeb('$id').timeout(
-                const Duration(seconds: 4),
+              res = await HentaiManager.idQueryEhOnly('$id').timeout(
+                const Duration(seconds: 5),
                 onTimeout: () => item,
               );
             }
@@ -183,6 +190,7 @@ class _GroupArticleListPageState extends State<GroupArticleListPage> {
             }
           } catch (_) {
           } finally {
+            _attemptedFetchIds.add(id);
             _fetchingIds.remove(id);
             notifyItemDone();
           }
@@ -645,7 +653,9 @@ class _GroupArticleListPageState extends State<GroupArticleListPage> {
   }
 
   Future<void> filterOnTap() async {
-    if (checkMode) return;
+    if (checkMode || _isFilterOpening) return;
+    _isFilterOpening = true;
+    try {
 
     // 1. 디스크 캐시(ArticleCache)에 이미 있는 것은 0.01초 만에 즉시 보충
     final uncompleted = queryResult.where(_isIdOnly).toList();
@@ -661,8 +671,10 @@ class _GroupArticleListPageState extends State<GroupArticleListPage> {
       }
     }
 
-    // 2. 여전히 메타데이터가 없는 항목이 남아있는 경우 실시간 진행률 다이얼로그 표시
-    final stillUncompleted = queryResult.where(_isIdOnly).toList();
+    // 2. 여전히 메타데이터가 없는 항목 중 아직 시도하지 않은 항목만 실시간 진행률 다이얼로그 표시
+    final stillUncompleted = queryResult
+        .where((e) => _isIdOnly(e) && !_attemptedFetchIds.contains(e.id()))
+        .toList();
     if (stillUncompleted.isNotEmpty && mounted) {
       final result = await showDialog<String>(
         context: context,
@@ -676,6 +688,10 @@ class _GroupArticleListPageState extends State<GroupArticleListPage> {
             ),
       );
       _activeProgressCallback = null;
+
+      for (final item in stillUncompleted) {
+        _attemptedFetchIds.add(item.id());
+      }
 
       // 사용자가 'cancel'을 누른 경우 필터 페이지를 열지 않음
       if (result == 'cancel') {
@@ -699,8 +715,11 @@ class _GroupArticleListPageState extends State<GroupArticleListPage> {
       ),
     );
 
-    _applyFilter();
-    _rebuild();
+      _applyFilter();
+      _rebuild();
+    } finally {
+      _isFilterOpening = false;
+    }
   }
 
   Widget _title() {
@@ -885,7 +904,15 @@ class _TagFetchProgressDialogState extends State<_TagFetchProgressDialog> {
   int current = 0;
   late int total;
   bool isCancelled = false;
+  bool _didPop = false;
   Timer? _pollTimer;
+
+  void _safePop(String result) {
+    if (_didPop || !mounted) return;
+    _didPop = true;
+    _pollTimer?.cancel();
+    Navigator.of(context).pop(result);
+  }
 
   @override
   void initState() {
@@ -928,7 +955,7 @@ class _TagFetchProgressDialogState extends State<_TagFetchProgressDialog> {
       if (loadedCount >= total && total > 0) {
         timer.cancel();
         if (mounted && !isCancelled) {
-          Navigator.of(context).pop('done');
+          _safePop('done');
         }
       }
     });
@@ -950,8 +977,7 @@ class _TagFetchProgressDialogState extends State<_TagFetchProgressDialog> {
     );
 
     if (mounted && !isCancelled) {
-      _pollTimer?.cancel();
-      Navigator.of(context).pop('done');
+      _safePop('done');
     }
   }
 
@@ -1016,8 +1042,7 @@ class _TagFetchProgressDialogState extends State<_TagFetchProgressDialog> {
         TextButton(
           onPressed: () {
             isCancelled = true;
-            _pollTimer?.cancel();
-            Navigator.of(context).pop('cancel');
+            _safePop('cancel');
           },
           child: Text(
             Translations.instance!.trans('cancel'),
@@ -1030,8 +1055,7 @@ class _TagFetchProgressDialogState extends State<_TagFetchProgressDialog> {
           ),
           onPressed: () {
             isCancelled = true;
-            _pollTimer?.cancel();
-            Navigator.of(context).pop('open_now');
+            _safePop('open_now');
           },
           child: const Text(
             '지금 열기',

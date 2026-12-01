@@ -134,7 +134,7 @@ class EHParser {
   }
 
   static final RegExp _thumbnailPattern = RegExp(
-    r'https://(s\.)?(exhentai|ehgt).org/.*?(?=\))',
+    r'''https://[^)\s"']+''',
   );
 
   static bool validHtml(String html) {
@@ -166,10 +166,19 @@ class EHParser {
 
   // ex: https://exhentai.org/g/1212168/421ef300a8/?inline_set=ts_l
   static List<String> getThumbnailImages(String html) {
+    final gdtHtml = parse(html).querySelector("div[id='gdt']")?.innerHtml ?? html;
     final RegExp regex = RegExp(
-      r'\"(https://e[-x]hentai.org/t/.*?|https://ehgt.org/.{2}/.{2}/.*?)\"',
+      r'''(?:url\(["']?|["'])(https://(?:(?:[a-z0-9-]+\.)?e[-x]hentai\.org/t/[^"'\)]+|(?:[a-z0-9-]+\.)?ehgt\.org/[^"'\)]+))''',
     );
-    return regex.allMatches(html).map((e) => e.group(1)!).toList();
+    final seen = <String>{};
+    final result = <String>[];
+    for (final match in regex.allMatches(gdtHtml)) {
+      final url = match.group(1);
+      if (url != null && seen.add(url)) {
+        result.add(url);
+      }
+    }
+    return result;
   }
 
   // ex: https://exhentai.org/s/df24b19548/1212549-2

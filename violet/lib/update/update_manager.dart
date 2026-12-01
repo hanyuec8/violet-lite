@@ -13,6 +13,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:violet/log/log.dart';
 import 'package:violet/pages/common/toast.dart';
 import 'package:violet/settings/settings.dart';
+import 'package:violet/style/palette.dart';
 import 'package:violet/version/update_sync.dart';
 
 class UpdateManager {
@@ -52,51 +53,23 @@ class UpdateManager {
     final title = UpdateSyncManager.updateMessage.isNotEmpty
         ? UpdateSyncManager.updateMessage
         : '새로운 업데이트 ($newVersion)';
+    final pendingReleases = UpdateSyncManager.pendingReleases;
+    final majorColor = Settings.majorColor.value;
+    final isDark = Settings.themeWhat.value;
+    final isBlackTheme = Settings.themeBlack.value;
 
     final result = await showDialog<bool>(
       context: context,
       barrierDismissible: true,
       builder: (BuildContext context) {
-        return AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16.0),
-          ),
-          title: Row(
-            children: [
-              Icon(Icons.system_update, color: Settings.majorColor.value),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          content: Text(
-            '최신 버전 ($newVersion)이 출시되었습니다.\n지금 업데이트하시겠습니까?',
-            style: const TextStyle(fontSize: 15),
-          ),
-          actions: <Widget>[
-            TextButton(
-              child: const Text('나중에'),
-              onPressed: () => Navigator.pop(context, false),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Settings.majorColor.value,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8.0),
-                ),
-              ),
-              child: const Text('지금 업데이트'),
-              onPressed: () => Navigator.pop(context, true),
-            ),
-          ],
+        return UpdateAvailableDialog(
+          title: title,
+          currentVersion: UpdateSyncManager.currentVersion,
+          newVersion: newVersion,
+          pendingReleases: pendingReleases,
+          majorColor: majorColor,
+          isDark: isDark,
+          isBlackTheme: isBlackTheme,
         );
       },
     );
@@ -210,13 +183,8 @@ class UpdateManager {
     }
 
     if (openResult.type != ResultType.done) {
-      Logger.error(
-        '[UpdateManager] Install failed:  - ',
-      );
-      showToast(
-        level: ToastLevel.error,
-        message: '패키지 설치 창을 열지 못했습니다: ',
-      );
+      Logger.error('[UpdateManager] Install failed:  - ');
+      showToast(level: ToastLevel.error, message: '패키지 설치 창을 열지 못했습니다: ');
     }
   }
 
@@ -225,6 +193,228 @@ class UpdateManager {
     if (await canLaunchUrl(releaseUri)) {
       await launchUrl(releaseUri, mode: LaunchMode.externalApplication);
     }
+  }
+}
+
+/// 새 버전 업데이트 안내 및 적용 예정 패치 노트 다이얼로그
+class UpdateAvailableDialog extends StatelessWidget {
+  final String title;
+  final String currentVersion;
+  final String newVersion;
+  final List<UpdateReleaseNote> pendingReleases;
+  final Color majorColor;
+  final bool isDark;
+  final bool isBlackTheme;
+
+  const UpdateAvailableDialog({
+    super.key,
+    required this.title,
+    required this.currentVersion,
+    required this.newVersion,
+    required this.pendingReleases,
+    required this.majorColor,
+    required this.isDark,
+    required this.isBlackTheme,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final releasesWithNotes = pendingReleases
+        .where((release) => release.changes.isNotEmpty)
+        .toList();
+
+    final dialogBg = isDark
+        ? (isBlackTheme
+              ? Palette.blackThemeBackground
+              : const Color(0xFF282828))
+        : Colors.white;
+    final cardBg = isDark
+        ? (isBlackTheme ? const Color(0xFF1E1E1E) : const Color(0xFF333333))
+        : const Color(0xFFF3F4F6);
+    final borderColor = isDark ? Colors.white24 : Colors.black12;
+    final textColor = isDark ? Colors.white : Colors.black87;
+    final subtitleColor = isDark ? Colors.grey.shade300 : Colors.black54;
+    final dateColor = isDark ? Colors.grey.shade400 : Colors.grey.shade600;
+    final bodyColor = isDark
+        ? Colors.white.withValues(alpha: 0.9)
+        : Colors.black87;
+    final onMajorColor =
+        ThemeData.estimateBrightnessForColor(majorColor) == Brightness.dark
+        ? Colors.white
+        : Colors.black87;
+
+    return AlertDialog(
+      backgroundColor: dialogBg,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16.0)),
+      title: Row(
+        children: [
+          Icon(Icons.system_update, color: majorColor),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              title,
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+                color: textColor,
+              ),
+            ),
+          ),
+        ],
+      ),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              releasesWithNotes.isNotEmpty
+                  ? '최신 버전 ($newVersion)이 출시되었습니다. (현재 $currentVersion)\n적용될 패치 내역을 확인한 뒤 업데이트하세요.'
+                  : '최신 버전 ($newVersion)이 출시되었습니다. (현재 $currentVersion)\n지금 업데이트하시겠습니까?',
+              style: TextStyle(fontSize: 14, color: subtitleColor, height: 1.4),
+            ),
+            if (releasesWithNotes.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Container(
+                decoration: BoxDecoration(
+                  color: cardBg,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: borderColor),
+                ),
+                padding: const EdgeInsets.all(12),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 260),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '적용 예정 패치 내역',
+                          style: TextStyle(
+                            color: dateColor,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        for (int i = 0; i < releasesWithNotes.length; i++) ...[
+                          if (i > 0)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 8),
+                              child: Divider(height: 1, color: borderColor),
+                            ),
+                          _ReleaseNoteSection(
+                            release: releasesWithNotes[i],
+                            majorColor: majorColor,
+                            titleColor: textColor,
+                            dateColor: dateColor,
+                            bodyColor: bodyColor,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          child: const Text('나중에'),
+          onPressed: () => Navigator.pop(context, false),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: majorColor,
+            foregroundColor: onMajorColor,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8.0),
+            ),
+          ),
+          child: const Text('지금 업데이트'),
+          onPressed: () => Navigator.pop(context, true),
+        ),
+      ],
+    );
+  }
+}
+
+class _ReleaseNoteSection extends StatelessWidget {
+  final UpdateReleaseNote release;
+  final Color majorColor;
+  final Color titleColor;
+  final Color dateColor;
+  final Color bodyColor;
+
+  const _ReleaseNoteSection({
+    required this.release,
+    required this.majorColor,
+    required this.titleColor,
+    required this.dateColor,
+    required this.bodyColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final publishedAt = release.publishedAt?.toLocal();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(Icons.new_releases, color: majorColor, size: 16),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                'v${release.version}',
+                style: TextStyle(
+                  color: titleColor,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13.5,
+                ),
+              ),
+            ),
+            if (publishedAt != null)
+              Text(
+                '${publishedAt.year}.${publishedAt.month}.${publishedAt.day}',
+                style: TextStyle(color: dateColor, fontSize: 11.5),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        ...release.changes.map(
+          (change) => Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '• ',
+                  style: TextStyle(
+                    color: majorColor,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                  ),
+                ),
+                Expanded(
+                  child: Text(
+                    change,
+                    style: TextStyle(
+                      color: bodyColor,
+                      fontSize: 13,
+                      height: 1.35,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
   }
 }
 
@@ -316,9 +506,7 @@ class _UpdateDownloadDialogState extends State<_UpdateDownloadDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16.0),
-      ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16.0)),
       title: Row(
         children: [
           Icon(

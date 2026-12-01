@@ -8,10 +8,12 @@ import 'package:extended_image/extended_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
+import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:violet/component/hitomi/message_corpus_manager.dart';
 import 'package:violet/log/log.dart';
+import 'package:violet/network/wrapper.dart';
 
 /// Violet Lite 기조에 맞춘 디스크·메모리 캐시 상한 관리 및 자동 정리기.
 class AppCacheManager {
@@ -30,6 +32,21 @@ class AppCacheManager {
 
   static Future<void>? _inflight;
   static DateTime? _lastEnforcedAt;
+  static CacheManager? _thumbCacheManager;
+
+  static BaseCacheManager get thumbCacheManager {
+    if (Platform.environment.containsKey('FLUTTER_TEST')) {
+      return DefaultCacheManager();
+    }
+    return _thumbCacheManager ??= CacheManager(
+      Config(
+        'libCachedImageData',
+        stalePeriod: thumbCacheMaxAge,
+        maxNrOfCacheObjects: 800,
+        fileService: _RhttpFileService(),
+      ),
+    );
+  }
 
   /// 브라우징/뷰어 탐색 중 주기적으로 백그라운드 캐시 상한 정리를 예약합니다.
   static void scheduleEnforceBudget({
@@ -318,5 +335,30 @@ class AppCacheManager {
         }
       }
     } catch (_) {}
+  }
+}
+
+class _RhttpFileService extends FileService {
+  @override
+  int concurrentFetches = 4;
+
+  @override
+  Future<FileServiceResponse> get(
+    String url, {
+    Map<String, String>? headers,
+  }) async {
+    final client = await HttpWrapper.getHttp2Client();
+    final req = http.Request('GET', Uri.parse(url));
+    if (headers != null) {
+      req.headers.addAll(headers);
+    }
+    final streamed = await client.send(req);
+    if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+      throw HttpException(
+        'Invalid statusCode: ${streamed.statusCode}',
+        uri: Uri.parse(url),
+      );
+    }
+    return HttpGetResponse(streamed);
   }
 }
