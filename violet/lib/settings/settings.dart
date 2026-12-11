@@ -1,6 +1,7 @@
 // This source code is a part of Project Violet.
 // Copyright (C) 2020-2024. violet-team. Licensed under the Apache-2.0 License.
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:device_info_plus/device_info_plus.dart';
@@ -38,6 +39,10 @@ class Settings {
     'searchResultType',
     SearchResultType.values,
     SearchResultType.ultra,
+  );
+  static final detailViewSimplify = SettingItem<bool>(
+    'detailViewSimplify',
+    false,
   );
   static final themeFlat = SettingItem<bool>('themeFlat', false);
   static final downloadResultType = EnumSettingItem<DownloadResultType>(
@@ -101,6 +106,31 @@ class Settings {
     final clean = tag.trim();
     if (clean.isEmpty) return false;
     return favoriteTags.value.any((e) => e.trim() == clean);
+  }
+
+  static const String _searchTagPresetsKey = 'searchTagPresets';
+
+  static List<SearchTagPreset> get searchTagPresets {
+    if (Platform.environment.containsKey('FLUTTER_TEST')) return [];
+    final raw = prefs.getString(_searchTagPresetsKey);
+    if (raw == null || raw.trim().isEmpty) return [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return [];
+      return decoded
+          .whereType<Map>()
+          .map((e) => SearchTagPreset.fromJson(Map<String, dynamic>.from(e)))
+          .where((e) => e.name.trim().isNotEmpty && e.query.trim().isNotEmpty)
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  static Future<void> setSearchTagPresets(List<SearchTagPreset> presets) async {
+    if (Platform.environment.containsKey('FLUTTER_TEST')) return;
+    final encoded = jsonEncode(presets.map((e) => e.toJson()).toList());
+    await prefs.setString(_searchTagPresetsKey, encoded);
   }
 
   static String get serializedExcludeTags => Settings.excludeTags.value
@@ -957,17 +987,48 @@ extension DownloadResultTypeExtension on DownloadResultType {
   }
 }
 
-enum SearchResultType { threeGrid, twoGrid, bigLine, detail, ultra }
+enum SearchResultType {
+  threeGrid,
+  twoGrid,
+  bigLine,
+  detail,
+  ultra,
+  detailMinimal,
+}
+
+class SearchTagPreset {
+  final String name;
+  final String query;
+
+  const SearchTagPreset({required this.name, required this.query});
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'query': query,
+      };
+
+  factory SearchTagPreset.fromJson(Map<String, dynamic> json) {
+    return SearchTagPreset(
+      name: (json['name'] ?? '').toString(),
+      query: (json['query'] ?? '').toString(),
+    );
+  }
+}
 
 extension SearchResultTypeExtension on SearchResultType {
   bool get isUltra {
     return this == SearchResultType.ultra;
   }
 
+  bool get isDetailMinimal {
+    return this == SearchResultType.detailMinimal;
+  }
+
   bool get isDetailLike {
     switch (this) {
       case SearchResultType.detail:
       case SearchResultType.ultra:
+      case SearchResultType.detailMinimal:
         return true;
 
       default:

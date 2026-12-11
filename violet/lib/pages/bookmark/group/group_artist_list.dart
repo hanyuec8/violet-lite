@@ -118,7 +118,10 @@ class _GroupArtistListState extends State<GroupArtistList>
       final query = (cached != null && cached.isNotEmpty) ? cached[0].id() : 0;
       ids.add((query, i));
     }
-    ids.sort((e1, e2) => e2.$1.compareTo(e1.$1));
+    ids.sort((e1, e2) {
+      final c = e2.$1.compareTo(e1.$1);
+      return c != 0 ? c : e1.$2.compareTo(e2.$2);
+    });
 
     var newedList = <BookmarkArtist>[];
     for (int i = 0; i < artists.length; i++) {
@@ -150,7 +153,8 @@ class _GroupArtistListState extends State<GroupArtistList>
     pairs.sort((e1, e2) {
       final c1 = e2.$1.compareTo(e1.$1); // newCount 내림차순
       if (c1 != 0) return c1;
-      return e2.$2.compareTo(e1.$2); // 최신 품번 내림차순
+      final c2 = e2.$2.compareTo(e1.$2); // 최신 품번 내림차순
+      return c2 != 0 ? c2 : e1.$3.compareTo(e2.$3);
     });
 
     artists = pairs.map((p) => artists[p.$3]).toList();
@@ -843,8 +847,8 @@ class _GroupArtistListState extends State<GroupArtistList>
           invIdIndex['${artists[i].artist()}|${artists[i].type()}'] = i;
         }
         checked.sort(
-          (x, y) => invIdIndex['${x.$2}|${x.$1}']!.compareTo(
-            invIdIndex['${y.$2}|${y.$1}']!,
+          (x, y) => (invIdIndex['${x.$2}|${x.$1}'] ?? 0).compareTo(
+            invIdIndex['${y.$2}|${y.$1}'] ?? 0,
           ),
         );
 

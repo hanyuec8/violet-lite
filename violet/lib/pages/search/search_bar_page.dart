@@ -145,6 +145,8 @@ class _SearchBarPageState extends State<SearchBarPage>
                     _seperator(),
                     _searchButton(),
                     _seperator(),
+                    _searchPresetBar(),
+                    _seperator(),
                     Expanded(child: _searchTopPanel()),
                     _seperator(),
                     Expanded(child: _searchBottomPanel()),
@@ -255,6 +257,171 @@ class _SearchBarPageState extends State<SearchBarPage>
         },
       ),
     );
+  }
+
+  Widget _searchPresetBar() {
+    final presets = Settings.searchTagPresets;
+    return Container(
+      height: 44,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      child: Row(
+        children: [
+          Icon(
+            Icons.bookmarks_outlined,
+            size: 16,
+            color: Settings.majorColor.value,
+          ),
+          const SizedBox(width: 6),
+          const Text(
+            '검색 태그 프리셋',
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: presets.isEmpty
+                ? Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      '저장된 프리셋 없음 (길게 눌러 편집)',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.grey.shade500,
+                      ),
+                    ),
+                  )
+                : ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    physics: const BouncingScrollPhysics(),
+                    itemCount: presets.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 6),
+                    itemBuilder: (context, index) {
+                      final preset = presets[index];
+                      return Center(
+                        child: GestureDetector(
+                          onLongPress: () => _showPresetDialog(
+                            editIndex: index,
+                            existing: preset,
+                          ),
+                          child: InputChip(
+                            visualDensity: VisualDensity.compact,
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                            label: Text(
+                              preset.name,
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            tooltip: '${preset.query}\n(길게 눌러 편집)',
+                            deleteIcon: const Icon(Icons.close, size: 14),
+                            onDeleted: () => _deletePreset(index),
+                            onPressed: () => _applyPreset(preset),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+          TextButton.icon(
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            icon: const Icon(Icons.add, size: 16),
+            label: const Text('저장', style: TextStyle(fontSize: 12)),
+            onPressed: () {
+              final currentQuery = _searchController.text.trim();
+              if (currentQuery.isEmpty) {
+                showToast(
+                  level: ToastLevel.warning,
+                  message: '저장할 검색어를 먼저 입력하세요.',
+                );
+                return;
+              }
+              _showPresetDialog(initialQuery: currentQuery);
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _applyPreset(SearchTagPreset preset) async {
+    _debounceTimer?.cancel();
+    _searchController.text = preset.query;
+    _searchController.selection = TextSelection.fromPosition(
+      TextPosition(offset: _searchController.text.length),
+    );
+    await searchProcess(
+      _searchController.text,
+      _searchController.selection,
+    );
+  }
+
+  Future<void> _deletePreset(int index) async {
+    final presets = List<SearchTagPreset>.from(Settings.searchTagPresets);
+    if (index < 0 || index >= presets.length) return;
+    final removed = presets.removeAt(index);
+    await Settings.setSearchTagPresets(presets);
+    if (mounted) {
+      setState(() {});
+      showToast(
+        level: ToastLevel.check,
+        message: '프리셋 "${removed.name}"이(가) 삭제되었습니다.',
+      );
+    }
+  }
+
+  Future<void> _showPresetDialog({
+    int? editIndex,
+    SearchTagPreset? existing,
+    String? initialQuery,
+  }) async {
+    final isEdit = editIndex != null && existing != null;
+    final res = await showDialog<({String action, String name, String query})>(
+      context: context,
+      builder: (_) => _PresetEditDialog(
+        isEdit: isEdit,
+        initialName: isEdit ? existing.name : '',
+        initialQuery: isEdit ? existing.query : (initialQuery ?? ''),
+      ),
+    );
+
+    if (res == null) return;
+
+    if (res.action == 'delete' && isEdit) {
+      await _deletePreset(editIndex);
+      return;
+    }
+
+    if (res.action != 'save') return;
+    final name = res.name;
+    final query = res.query;
+    if (name.isEmpty || query.isEmpty) {
+      showToast(
+        level: ToastLevel.warning,
+        message: '프리셋 이름과 검색어를 모두 입력하세요.',
+      );
+      return;
+    }
+
+    final presets = List<SearchTagPreset>.from(Settings.searchTagPresets);
+    final updated = SearchTagPreset(name: name, query: query);
+    if (isEdit && editIndex < presets.length) {
+      presets[editIndex] = updated;
+    } else {
+      presets.insert(0, updated);
+    }
+    await Settings.setSearchTagPresets(presets);
+    if (mounted) {
+      setState(() {});
+      showToast(
+        level: ToastLevel.check,
+        message: isEdit
+            ? '프리셋 "$name"이(가) 수정되었습니다.'
+            : '프리셋 "$name"이(가) 저장되었습니다.',
+      );
+    }
   }
 
   _searchTopPanel() {
@@ -1256,4 +1423,93 @@ class _SearchBarPageState extends State<SearchBarPage>
   );
   return fc;
 }
+}
+
+class _PresetEditDialog extends StatefulWidget {
+  final bool isEdit;
+  final String initialName;
+  final String initialQuery;
+
+  const _PresetEditDialog({
+    required this.isEdit,
+    required this.initialName,
+    required this.initialQuery,
+  });
+
+  @override
+  State<_PresetEditDialog> createState() => _PresetEditDialogState();
+}
+
+class _PresetEditDialogState extends State<_PresetEditDialog> {
+  late final TextEditingController _nameController;
+  late final TextEditingController _queryController;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameController = TextEditingController(text: widget.initialName);
+    _queryController = TextEditingController(text: widget.initialQuery);
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _queryController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.isEdit ? '검색 태그 프리셋 편집' : '검색 태그 프리셋 저장'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _nameController,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: '프리셋 이름',
+              hintText: '예: 한국어 순애',
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _queryController,
+            maxLines: 2,
+            decoration: const InputDecoration(
+              labelText: '검색 태그 쿼리',
+              hintText: '예: lang:korean female:vanilla',
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        if (widget.isEdit)
+          TextButton(
+            onPressed: () => Navigator.pop(
+              context,
+              (action: 'delete', name: '', query: ''),
+            ),
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: const Text('삭제'),
+          ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('취소'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(
+            context,
+            (
+              action: 'save',
+              name: _nameController.text.trim(),
+              query: _queryController.text.trim().replaceAll(RegExp(r'\s+'), ' '),
+            ),
+          ),
+          child: const Text('저장'),
+        ),
+      ],
+    );
+  }
 }

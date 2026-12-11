@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:material_design_icons_flutter/material_design_icons_flutter.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:violet/component/hentai_download_manager.dart';
+import 'package:violet/component/hitomi/hybrid_loader.dart';
 import 'package:violet/database/query.dart';
 import 'package:violet/database/user/download.dart';
 import 'package:violet/other/dialogs.dart';
@@ -224,13 +225,44 @@ class _DownloadPageState extends State<DownloadPage>
     });
   }
 
+  int _articleIdOf(DownloadItemModel item) {
+    return int.tryParse(item.url().trim()) ?? item.id();
+  }
+
+  String _groupTextOf(DownloadItemModel item) {
+    final raw = item.toQueryResult()?.groups()?.toString() ?? '';
+    return raw
+        .split('|')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .join(', ');
+  }
+
+  int _compareNullableStrings(
+    String a,
+    String b,
+    DownloadItemModel itemA,
+    DownloadItemModel itemB,
+  ) {
+    final normA = a.trim().toLowerCase();
+    final normB = b.trim().toLowerCase();
+    if (normA.isEmpty && normB.isEmpty) {
+      return _articleIdOf(itemB).compareTo(_articleIdOf(itemA));
+    }
+    if (normA.isEmpty) return 1;
+    if (normB.isEmpty) return -1;
+    final cmp = normA.compareTo(normB);
+    if (cmp != 0) return cmp;
+    return _articleIdOf(itemB).compareTo(_articleIdOf(itemA));
+  }
+
   Future<void> _loadItems() async {
     setState(() {
       _loading = true;
     });
     final db = await Download.getInstance();
     final items = await db.getDownloadItems();
-    items.sort((a, b) => b.id().compareTo(a.id()));
+    items.sort((a, b) => _articleIdOf(b).compareTo(_articleIdOf(a)));
     if (!mounted) return;
     setState(() {
       _allItems = items;
@@ -561,35 +593,57 @@ class _DownloadPageState extends State<DownloadPage>
     switch (align) {
       case 1: // 작가순
         filtered.sort(
-          (a, b) => a.displayArtist().toLowerCase().compareTo(
-            b.displayArtist().toLowerCase(),
+          (a, b) => _compareNullableStrings(
+            a.displayArtist(),
+            b.displayArtist(),
+            a,
+            b,
           ),
         );
         break;
       case 2: // 그룹순
-        filtered.sort((a, b) {
-          final ga = (a.toQueryResult()?.groups()?.toString() ?? '').toLowerCase();
-          final gb = (b.toQueryResult()?.groups()?.toString() ?? '').toLowerCase();
-          return ga.compareTo(gb);
-        });
-        break;
-      case 3: // 페이지순
         filtered.sort(
-          (a, b) => b
-              .filesWithoutThumbnail()
-              .length
-              .compareTo(a.filesWithoutThumbnail().length),
-        );
-        break;
-      case 4: // 제목순
-        filtered.sort(
-          (a, b) => a.displayTitle().toLowerCase().compareTo(
-            b.displayTitle().toLowerCase(),
+          (a, b) => _compareNullableStrings(
+            _groupTextOf(a),
+            _groupTextOf(b),
+            a,
+            b,
           ),
         );
         break;
-      default: // 최신순
-        filtered.sort((a, b) => b.id().compareTo(a.id()));
+      case 3: // 페이지순
+        filtered.sort((a, b) {
+          final cmp = b
+              .filesWithoutThumbnail()
+              .length
+              .compareTo(a.filesWithoutThumbnail().length);
+          if (cmp != 0) return cmp;
+          return _articleIdOf(b).compareTo(_articleIdOf(a));
+        });
+        break;
+      case 4: // 제목순
+        filtered.sort(
+          (a, b) => _compareNullableStrings(
+            a.displayTitle(),
+            b.displayTitle(),
+            a,
+            b,
+          ),
+        );
+        break;
+      case 5: // 번호 오름차순 (낮은 번호->높은 번호)
+        filtered.sort((a, b) {
+          final cmp = _articleIdOf(a).compareTo(_articleIdOf(b));
+          if (cmp != 0) return cmp;
+          return a.id().compareTo(b.id());
+        });
+        break;
+      default: // 최신순 (ID 내림차순)
+        filtered.sort((a, b) {
+          final cmp = _articleIdOf(b).compareTo(_articleIdOf(a));
+          if (cmp != 0) return cmp;
+          return b.id().compareTo(a.id());
+        });
         break;
     }
 
@@ -1007,6 +1061,10 @@ class _AddByIdDialogState extends State<_AddByIdDialog> {
   final Map<String, QueryResult> _verifiedCache = {};
   Set<String> _notFoundIds = {};
   bool _verifying = false;
+  bool _searchingQuery = false;
+  String? _lastSearchedQuery;
+  List<QueryResult>? _queryResults;
+  String? _queryError;
 
   @override
   void dispose() {
@@ -1015,7 +1073,7 @@ class _AddByIdDialogState extends State<_AddByIdDialog> {
   }
 
   Future<void> _verifyAndSubmit(List<String> ids) async {
-    if (_verifying) return;
+    if (_verifying || _searchingQuery) return;
     setState(() {
       _verifying = true;
       _notFoundIds = {};
@@ -1055,6 +1113,38 @@ class _AddByIdDialogState extends State<_AddByIdDialog> {
     Navigator.pop(context, verified);
   }
 
+  Future<void> _searchByQuery(String query) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty || _searchingQuery || _verifying) return;
+    setState(() {
+      _searchingQuery = true;
+      _queryError = null;
+    });
+
+    try {
+      final results = await HybridLoader.fetchMainHybridArticles(
+        query: trimmed,
+        page: 1,
+        pageSize: 100,
+        applyDefaultTags: false,
+      );
+      if (!mounted) return;
+      setState(() {
+        _searchingQuery = false;
+        _lastSearchedQuery = trimmed;
+        _queryResults = results;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _searchingQuery = false;
+        _lastSearchedQuery = trimmed;
+        _queryResults = null;
+        _queryError = '검색 조회 중 오류가 발생했습니다: $e';
+      });
+    }
+  }
+
   Widget _buildChip({required String label, required Color color}) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -1076,35 +1166,76 @@ class _AddByIdDialogState extends State<_AddByIdDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final trimmedInput = _controller.text.trim();
+    final hasInput = trimmedInput.isNotEmpty;
     final parsed = parseDownloadIds(_controller.text);
-    final hasInput = _controller.text.trim().isNotEmpty;
-    final canSubmit =
-        !_verifying && parsed.validIds.isNotEmpty && !parsed.hasErrors;
+    final isIdMode = hasInput && parsed.validIds.isNotEmpty && !parsed.hasErrors;
+    final isQueryMode = hasInput && !isIdMode;
+    final isBusy = _verifying || _searchingQuery;
+
+    final hasFreshQueryResults =
+        isQueryMode &&
+        _queryResults != null &&
+        _lastSearchedQuery == trimmedInput;
+    final matchedResults = _queryResults ?? const <QueryResult>[];
+    final newQueryMatches = hasFreshQueryResults
+        ? matchedResults
+              .where((e) => !widget.existingUrls.contains(e.id().toString()))
+              .toList()
+        : const <QueryResult>[];
+    final duplicateQueryCount =
+        hasFreshQueryResults ? matchedResults.length - newQueryMatches.length : 0;
 
     String? statusText;
     Color statusColor = Colors.grey;
     if (_verifying) {
       statusText = '작품 번호가 실제로 존재하는지 확인 중입니다...';
       statusColor = Settings.majorColor.value;
-    } else if (_notFoundIds.isNotEmpty) {
-      statusText =
-          '존재하지 않는 작품 번호가 포함되어 있습니다: ${_notFoundIds.join(', ')}';
-      statusColor = Colors.redAccent;
-    } else if (parsed.hasErrors) {
-      statusText =
-          '숫자가 아닌 값이 포함되어 있습니다: ${parsed.invalidTokens.join(', ')}';
-      statusColor = Colors.redAccent;
-    } else if (parsed.duplicateInputIds.isNotEmpty) {
-      statusText =
-          '입력 내 중복(${parsed.duplicateInputIds.join(', ')})을 제외하고 ${parsed.validIds.length}개가 추가됩니다.';
-      statusColor = Colors.orangeAccent;
-    } else if (parsed.validIds.isNotEmpty) {
-      statusText = '총 ${parsed.validIds.length}개 작품이 다운로드 목록에 추가됩니다.';
+    } else if (_searchingQuery) {
+      statusText = '검색식으로 작품을 조회하는 중입니다...';
       statusColor = Settings.majorColor.value;
+    } else if (isIdMode) {
+      if (_notFoundIds.isNotEmpty) {
+        statusText =
+            '존재하지 않는 작품 번호가 포함되어 있습니다: ${_notFoundIds.join(', ')}';
+        statusColor = Colors.redAccent;
+      } else if (parsed.duplicateInputIds.isNotEmpty) {
+        statusText =
+            '입력 내 중복(${parsed.duplicateInputIds.join(', ')})을 제외하고 ${parsed.validIds.length}개가 추가됩니다.';
+        statusColor = Colors.orangeAccent;
+      } else if (parsed.validIds.isNotEmpty) {
+        statusText = '총 ${parsed.validIds.length}개 작품이 다운로드 목록에 추가됩니다.';
+        statusColor = Settings.majorColor.value;
+      }
+    } else if (isQueryMode) {
+      if (_queryError != null) {
+        statusText = _queryError;
+        statusColor = Colors.redAccent;
+      } else if (hasFreshQueryResults) {
+        if (matchedResults.isEmpty) {
+          statusText = '검색 조건에 일치하는 작품이 없습니다.';
+          statusColor = Colors.orangeAccent;
+        } else if (newQueryMatches.isEmpty) {
+          statusText =
+              '검색 결과 ${matchedResults.length}건 모두 이미 다운로드 목록에 있습니다.';
+          statusColor = Colors.orangeAccent;
+        } else if (duplicateQueryCount > 0) {
+          statusText =
+              '검색 결과 ${matchedResults.length}건 중 신규 ${newQueryMatches.length}건이 추가됩니다. (기존 $duplicateQueryCount건 제외)';
+          statusColor = Settings.majorColor.value;
+        } else {
+          statusText =
+              '검색 결과 ${newQueryMatches.length}건이 다운로드 목록에 추가됩니다.';
+          statusColor = Settings.majorColor.value;
+        }
+      } else {
+        statusText = '검색식 모드로 인식되었습니다. "검색 조회"를 눌러 대상을 확인하세요.';
+        statusColor = Settings.majorColor.value;
+      }
     }
 
     return AlertDialog(
-      title: const Text('작품 ID로 다운로드'),
+      title: const Text('작품 추가 (ID / 검색어)'),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1112,7 +1243,7 @@ class _AddByIdDialogState extends State<_AddByIdDialog> {
           children: [
             TextField(
               controller: _controller,
-              enabled: !_verifying,
+              enabled: !isBusy,
               keyboardType: TextInputType.multiline,
               textInputAction: TextInputAction.newline,
               minLines: 1,
@@ -1120,13 +1251,14 @@ class _AddByIdDialogState extends State<_AddByIdDialog> {
               autofocus: true,
               onChanged: (_) => setState(() {
                 _notFoundIds = {};
+                _queryError = null;
               }),
               decoration: const InputDecoration(
-                hintText: '예: 100, 200 또는 1234567',
-                labelText: '작품 번호 (쉼표나 공백으로 여러 개 입력 가능)',
+                hintText: '예: 100, 200 또는 artist:A or artist:B',
+                labelText: '작품 번호 또는 검색식 (OR/AND 지원)',
               ),
             ),
-            if (hasInput) ...[
+            if (isIdMode) ...[
               const SizedBox(height: 10),
               Wrap(
                 spacing: 6,
@@ -1145,11 +1277,30 @@ class _AddByIdDialogState extends State<_AddByIdDialog> {
                           ? Colors.orangeAccent
                           : Settings.majorColor.value,
                     ),
-                  for (final bad in parsed.invalidTokens)
+                ],
+              ),
+            ] else if (isQueryMode) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  _buildChip(
+                    label: '검색식 모드',
+                    color: Settings.majorColor.value,
+                  ),
+                  if (hasFreshQueryResults) ...[
                     _buildChip(
-                      label: '$bad (오류)',
-                      color: Colors.redAccent,
+                      label: '일치 ${matchedResults.length}건',
+                      color: Colors.blueAccent,
                     ),
+                    _buildChip(
+                      label: '신규 ${newQueryMatches.length}건',
+                      color: newQueryMatches.isNotEmpty
+                          ? Colors.green
+                          : Colors.orangeAccent,
+                    ),
+                  ],
                 ],
               ),
             ],
@@ -1168,34 +1319,51 @@ class _AddByIdDialogState extends State<_AddByIdDialog> {
           onPressed: () => Navigator.pop(context),
           child: const Text('취소'),
         ),
-        ElevatedButton(
-          style: ElevatedButton.styleFrom(
-            backgroundColor: Settings.majorColor.value,
+        if (isQueryMode) ...[
+          TextButton(
+            onPressed: isBusy ? null : () => _searchByQuery(trimmedInput),
+            child: Text(hasFreshQueryResults ? '다시 조회' : '검색 조회'),
           ),
-          onPressed:
-              canSubmit ? () => _verifyAndSubmit(parsed.validIds) : null,
-          child: _verifying
-              ? const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
+          if (hasFreshQueryResults)
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Settings.majorColor.value,
+              ),
+              onPressed: !isBusy && newQueryMatches.isNotEmpty
+                  ? () => Navigator.pop(context, newQueryMatches)
+                  : null,
+              child: Text('추가 (${newQueryMatches.length})'),
+            ),
+        ] else
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Settings.majorColor.value,
+            ),
+            onPressed: !isBusy && isIdMode
+                ? () => _verifyAndSubmit(parsed.validIds)
+                : null,
+            child: _verifying
+                ? const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
                       ),
-                    ),
-                    SizedBox(width: 6),
-                    Text('확인 중...'),
-                  ],
-                )
-              : Text(
-                  parsed.validIds.length > 1
-                      ? '추가 (${parsed.validIds.length})'
-                      : '추가',
-                ),
-        ),
+                      SizedBox(width: 6),
+                      Text('확인 중...'),
+                    ],
+                  )
+                : Text(
+                    parsed.validIds.length > 1
+                        ? '추가 (${parsed.validIds.length})'
+                        : '추가',
+                  ),
+          ),
       ],
     );
   }

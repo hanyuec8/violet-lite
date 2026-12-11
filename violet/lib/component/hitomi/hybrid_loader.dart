@@ -635,33 +635,37 @@ class HybridLoader {
     }
   }
 
-  static List<int> _intersectIdLists(List<List<int>> lists) {
+  static List<int> _intersectIdLists(List<List<int>> lists, {bool reverse = false}) {
     if (lists.isEmpty || lists.any((l) => l.isEmpty)) return const <int>[];
     try {
       final rustLists = lists.map((l) => Uint32List.fromList(l)).toList();
-      return rust_nozomi.intersectNozomiIds(lists: rustLists);
+      final res = rust_nozomi.intersectNozomiIds(lists: rustLists);
+      return reverse ? res.reversed.toList() : res;
     } catch (_) {
       Set<int> intersection = lists.first.toSet();
       for (int i = 1; i < lists.length; i++) {
         intersection = intersection.intersection(lists[i].toSet());
         if (intersection.isEmpty) return const <int>[];
       }
-      return intersection.toList()..sort((a, b) => b.compareTo(a));
+      return intersection.toList()
+        ..sort((a, b) => reverse ? a.compareTo(b) : b.compareTo(a));
     }
   }
 
-  static List<int> _unionIdLists(List<List<int>> lists) {
+  static List<int> _unionIdLists(List<List<int>> lists, {bool reverse = false}) {
     final nonEmpty = lists.where((l) => l.isNotEmpty).toList();
     if (nonEmpty.isEmpty) return const <int>[];
     try {
       final rustLists = nonEmpty.map((l) => Uint32List.fromList(l)).toList();
-      return rust_nozomi.unionNozomiIds(lists: rustLists);
+      final res = rust_nozomi.unionNozomiIds(lists: rustLists);
+      return reverse ? res.reversed.toList() : res;
     } catch (_) {
       final merged = <int>{};
       for (final list in nonEmpty) {
         merged.addAll(list);
       }
-      return merged.toList()..sort((a, b) => b.compareTo(a));
+      return merged.toList()
+        ..sort((a, b) => reverse ? a.compareTo(b) : b.compareTo(a));
     }
   }
 
@@ -670,6 +674,7 @@ class HybridLoader {
     required int page,
     int pageSize = 30,
     required String targetLang,
+    bool reverse = false,
   }) async {
     final cleanQuery = query.trim();
     if (cleanQuery.isEmpty) {
@@ -678,6 +683,7 @@ class HybridLoader {
           HitomiNozomi.getLanguageIndexUrl(targetLang),
           page,
           pageSize: pageSize,
+          reverse: reverse,
         );
         if (ids.isNotEmpty) return ids;
       }
@@ -685,6 +691,7 @@ class HybridLoader {
         HitomiNozomi.getIndexAllUrl(),
         page,
         pageSize: pageSize,
+        reverse: reverse,
       );
     }
 
@@ -695,6 +702,7 @@ class HybridLoader {
           HitomiNozomi.getLanguageIndexUrl(targetLang),
           page,
           pageSize: pageSize,
+          reverse: reverse,
         );
         if (ids.isNotEmpty) return ids;
       }
@@ -702,6 +710,7 @@ class HybridLoader {
         HitomiNozomi.getIndexAllUrl(),
         page,
         pageSize: pageSize,
+        reverse: reverse,
       );
     }
 
@@ -732,6 +741,7 @@ class HybridLoader {
           HitomiNozomi.getLanguageIndexUrl(effectiveLang),
           page,
           pageSize: pageSize,
+          reverse: reverse,
         );
         if (ids.isNotEmpty) return ids;
         if (explicitLang != null && explicitLang.isNotEmpty) return [];
@@ -740,6 +750,7 @@ class HybridLoader {
         HitomiNozomi.getIndexAllUrl(),
         page,
         pageSize: pageSize,
+        reverse: reverse,
       );
     }
 
@@ -751,11 +762,12 @@ class HybridLoader {
         offset: (page - 1) * pageSize,
         count: pageSize,
         explicitLang: explicitLang,
+        reverse: reverse,
       );
     }
 
     // 복합(AND / OR) 쿼리인 경우: 리프별 상위 ID 병렬 수집 후 Rust SIMD/AHashSet 교집합·합집합 평가
-    const multiTagFetchCount = 10000;
+    const multiTagFetchCount = 50000;
     final termCache = <String, Future<List<int>>>{};
 
     Future<List<int>> evalAst(QueryBoolNode node) async {
@@ -770,14 +782,15 @@ class HybridLoader {
               offset: 0,
               count: multiTagFetchCount,
               explicitLang: explicitLang,
+              reverse: reverse,
             ),
           );
         case QueryAndNode(:final children):
           final childLists = await Future.wait(children.map(evalAst));
-          return _intersectIdLists(childLists);
+          return _intersectIdLists(childLists, reverse: reverse);
         case QueryOrNode(:final children):
           final childLists = await Future.wait(children.map(evalAst));
-          return _unionIdLists(childLists);
+          return _unionIdLists(childLists, reverse: reverse);
         case QueryNotNode():
           return const <int>[];
       }
@@ -801,6 +814,7 @@ class HybridLoader {
     required int offset,
     required int count,
     String? explicitLang,
+    bool reverse = false,
   }) async {
     var primaryTerm = term.trim();
     if (primaryTerm.toLowerCase().startsWith('tag:')) {
@@ -829,6 +843,7 @@ class HybridLoader {
             HitomiNozomi.getLanguageIndexUrl(val.toLowerCase()),
             offset,
             count,
+            reverse: reverse,
           );
         case 'artist':
           if (effectiveLang != 'all') {
@@ -836,6 +851,7 @@ class HybridLoader {
               HitomiNozomi.getArtistIndexUrl(val, effectiveLang),
               offset,
               count,
+              reverse: reverse,
             );
             if (ids.isNotEmpty) return ids;
             if (explicitLang != null && explicitLang.isNotEmpty) return [];
@@ -844,6 +860,7 @@ class HybridLoader {
             HitomiNozomi.getArtistIndexUrl(val, 'all'),
             offset,
             count,
+            reverse: reverse,
           );
         case 'group':
           if (effectiveLang != 'all') {
@@ -851,6 +868,7 @@ class HybridLoader {
               HitomiNozomi.getGroupIndexUrl(val, effectiveLang),
               offset,
               count,
+              reverse: reverse,
             );
             if (ids.isNotEmpty) return ids;
             if (explicitLang != null && explicitLang.isNotEmpty) return [];
@@ -859,6 +877,7 @@ class HybridLoader {
             HitomiNozomi.getGroupIndexUrl(val, 'all'),
             offset,
             count,
+            reverse: reverse,
           );
         case 'series':
           if (effectiveLang != 'all') {
@@ -866,6 +885,7 @@ class HybridLoader {
               HitomiNozomi.getSeriesIndexUrl(val, effectiveLang),
               offset,
               count,
+              reverse: reverse,
             );
             if (ids.isNotEmpty) return ids;
             if (explicitLang != null && explicitLang.isNotEmpty) return [];
@@ -874,6 +894,7 @@ class HybridLoader {
             HitomiNozomi.getSeriesIndexUrl(val, 'all'),
             offset,
             count,
+            reverse: reverse,
           );
         case 'character':
           if (effectiveLang != 'all') {
@@ -881,6 +902,7 @@ class HybridLoader {
               HitomiNozomi.getCharacterIndexUrl(val, effectiveLang),
               offset,
               count,
+              reverse: reverse,
             );
             if (ids.isNotEmpty) return ids;
             if (explicitLang != null && explicitLang.isNotEmpty) return [];
@@ -889,6 +911,7 @@ class HybridLoader {
             HitomiNozomi.getCharacterIndexUrl(val, 'all'),
             offset,
             count,
+            reverse: reverse,
           );
         case 'uploader':
           if (effectiveLang != 'all') {
@@ -896,6 +919,7 @@ class HybridLoader {
               HitomiNozomi.getUploaderIndexUrl(val, effectiveLang),
               offset,
               count,
+              reverse: reverse,
             );
             if (ids.isNotEmpty) return ids;
             if (explicitLang != null && explicitLang.isNotEmpty) return [];
@@ -904,6 +928,7 @@ class HybridLoader {
             HitomiNozomi.getUploaderIndexUrl(val, 'all'),
             offset,
             count,
+            reverse: reverse,
           );
         case 'type':
         case 'class':
@@ -912,6 +937,7 @@ class HybridLoader {
               HitomiNozomi.getTypeIndexUrl(val, effectiveLang),
               offset,
               count,
+              reverse: reverse,
             );
             if (ids.isNotEmpty) return ids;
             if (explicitLang != null && explicitLang.isNotEmpty) return [];
@@ -920,6 +946,22 @@ class HybridLoader {
             HitomiNozomi.getTypeIndexUrl(val, 'all'),
             offset,
             count,
+            reverse: reverse,
+          );
+        case 'title':
+          if (effectiveLang != 'all') {
+            final ids = await HitomiNozomi.searchTitleWordGalleryIds(
+              val,
+              language: effectiveLang,
+              reverse: reverse,
+            );
+            if (ids.isNotEmpty) return ids;
+            if (explicitLang != null && explicitLang.isNotEmpty) return [];
+          }
+          return await HitomiNozomi.searchTitleWordGalleryIds(
+            val,
+            language: 'all',
+            reverse: reverse,
           );
         case 'tag':
         case 'female':
@@ -930,6 +972,7 @@ class HybridLoader {
               offset,
               count,
               language: effectiveLang,
+              reverse: reverse,
             );
             if (ids.isNotEmpty) return ids;
             if (explicitLang != null && explicitLang.isNotEmpty) return [];
@@ -939,6 +982,7 @@ class HybridLoader {
             offset,
             count,
             language: 'all',
+            reverse: reverse,
           );
         default:
           break;
@@ -954,6 +998,7 @@ class HybridLoader {
         offset,
         count,
         language: effectiveLang,
+        reverse: reverse,
       );
       mergedIds.addAll(tagIds);
     }
@@ -966,6 +1011,7 @@ class HybridLoader {
             offset,
             count,
             language: 'all',
+            reverse: reverse,
           ),
         HitomiNozomi.fetchGalleryIdsByOffset(
           HitomiNozomi.getArtistIndexUrl(
@@ -974,6 +1020,7 @@ class HybridLoader {
           ),
           offset,
           count,
+          reverse: reverse,
         ),
         HitomiNozomi.fetchGalleryIdsByOffset(
           HitomiNozomi.getSeriesIndexUrl(
@@ -982,10 +1029,12 @@ class HybridLoader {
           ),
           offset,
           count,
+          reverse: reverse,
         ),
         HitomiNozomi.searchTitleWordGalleryIds(
           primaryTerm,
           language: effectiveLang,
+          reverse: reverse,
         ),
       ];
       final parallelResults = await Future.wait(parallelFutures);
@@ -995,7 +1044,8 @@ class HybridLoader {
     }
 
     if (mergedIds.isEmpty) return const <int>[];
-    final sorted = mergedIds.toList()..sort((a, b) => b.compareTo(a));
+    final sorted = mergedIds.toList()
+      ..sort((a, b) => reverse ? a.compareTo(b) : b.compareTo(a));
     if (offset >= sorted.length) return const <int>[];
     final end =
         (offset + count < sorted.length) ? offset + count : sorted.length;
@@ -1027,7 +1077,10 @@ class HybridLoader {
     var q = filteredTokens
         .replaceAll(RegExp(r'[\(\)]'), ' ')
         .replaceAll(RegExp(r'\blang:', caseSensitive: false), 'language:')
-        .replaceAll(RegExp(r'(^|\s)tag:', caseSensitive: false), r'$1')
+        .replaceAllMapped(
+          RegExp(r'(^|\s)(?:tag|title):', caseSensitive: false),
+          (m) => m[1]!,
+        )
         .replaceAll('_', ' ')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
@@ -1629,8 +1682,13 @@ class HybridLoader {
         effectiveSortMode = SearchSortMode.popularAll;
       } else if (o == 'latest') {
         effectiveSortMode = SearchSortMode.latest;
+      } else if (o == 'oldest') {
+        effectiveSortMode = SearchSortMode.oldest;
       }
     }
+    final isPopularSort =
+        effectiveSortMode != SearchSortMode.latest &&
+        effectiveSortMode != SearchSortMode.oldest;
 
     // 2) 언어 토큰 분석 및 정규화
     bool hasExplicitLang = false;
@@ -1720,7 +1778,7 @@ class HybridLoader {
     final pureQuery = pureTokens.join(' ').trim();
 
     // 사용자가 쿼리에 언어를 명시하지 않은 상태에서 인기순을 선택한 경우 전체(all) 인기순으로 라우팅
-    if (effectiveSortMode != SearchSortMode.latest && !hasExplicitLang) {
+    if (isPopularSort && !hasExplicitLang) {
       targetLang = 'all';
     }
 
@@ -1784,7 +1842,7 @@ class HybridLoader {
     final hitomiFuture = Future<List<QueryResult>>(() async {
       try {
         List<int> ids = [];
-        if (effectiveSortMode != SearchSortMode.latest && pureQueryWithoutLang.isEmpty) {
+        if (isPopularSort && pureQueryWithoutLang.isEmpty) {
           final popularUrl = HitomiNozomi.getPopularIndexUrl(effectiveSortMode, targetLang);
           ids = await HitomiNozomi.fetchGalleryIds(popularUrl, page, pageSize: pageSize);
         } else if (isRandom) {
@@ -1804,6 +1862,7 @@ class HybridLoader {
               HitomiNozomi.getLanguageIndexUrl(lang),
               page,
               pageSize: subPageSize,
+              reverse: effectiveSortMode == SearchSortMode.oldest,
             )),
           );
           final mergedSet = <int>{};
@@ -1817,6 +1876,7 @@ class HybridLoader {
             page: page,
             pageSize: pageSize,
             targetLang: targetLang,
+            reverse: effectiveSortMode == SearchSortMode.oldest,
           );
         }
         if (ids.isEmpty) return [];
@@ -1870,7 +1930,7 @@ class HybridLoader {
     // 2) E-Hentai 검색 (random 태그 제외한 pureQuery 사용, OR 분기 지원)
     var ehSucceeded = false;
     final violetFuture = Future<List<QueryResult>>(() async {
-      if (effectiveSortMode != SearchSortMode.latest && pureQueryWithoutLang.isEmpty) return [];
+      if (isPopularSort && pureQueryWithoutLang.isEmpty) return [];
       try {
         final ehQueries = buildEHentaiQueries(pureQuery, targetLang);
         if (ehQueries.length > 1) {
@@ -1930,7 +1990,7 @@ class HybridLoader {
 
     // 3) 로컬 DB + Expunged DB: HitomiColumnModel 검색 (Triple Hybrid, random 지원)
     final localDbFuture = Future<List<QueryResult>>(() async {
-      if (effectiveSortMode != SearchSortMode.latest && pureQueryWithoutLang.isEmpty) return [];
+      if (isPopularSort && pureQueryWithoutLang.isEmpty) return [];
       try {
         final db = await DataBaseManager.getInstance();
         final hasMainDb = db.db != null && db.db!.isOpen;
@@ -1943,7 +2003,9 @@ class HybridLoader {
         final offset = (page - 1) * pageSize;
         final orderBy = isRandom
             ? 'ORDER BY Id * $randomSeed - ROUND(Id * $randomSeed - 0.5, 0) DESC'
-            : 'ORDER BY Id DESC';
+            : (effectiveSortMode == SearchSortMode.oldest
+                ? 'ORDER BY Id ASC'
+                : 'ORDER BY Id DESC');
 
         if (pureQuery.isEmpty) {
           if (targetLang != 'all') {
@@ -2030,7 +2092,8 @@ class HybridLoader {
         continue;
       }
 
-      final existingByTitle = merged.where((m) =>
+      // 로컬 DB 항목과만 제목/언어 매칭하여 공통 작품 승격 (다른 Hitomi 작품과 오매칭 방지)
+      final existingByTitle = localDbList.where((m) =>
           isLanguageMatched(m, item) &&
           isTitleMatched(m.title() ?? '', title)).firstOrNull;
       if (existingByTitle != null) {
@@ -2148,14 +2211,17 @@ class HybridLoader {
       merged.sort((a, b) {
         final scoreA = (a.id() * seed) - (a.id() * seed).floor();
         final scoreB = (b.id() * seed) - (b.id() * seed).floor();
-        return scoreB.compareTo(scoreA);
+        final c = scoreB.compareTo(scoreA);
+        return c != 0 ? c : b.id().compareTo(a.id());
       });
-    } else if (effectiveSortMode != SearchSortMode.latest && pureQueryWithoutLang.isEmpty) {
+    } else if (isPopularSort && pureQueryWithoutLang.isEmpty) {
       // Hitomi 공식 CDN 인기순 인덱스(1위~50위) 순서를 100% 보존
-    } else if (effectiveSortMode != SearchSortMode.latest) {
+    } else if (isPopularSort) {
       // 태그 검색어 등과 함께 사용된 인기순은 Population 인기도 랭킹으로 정렬
       await Population.ensureLoaded();
       Population.sortByPopulation(merged);
+    } else if (effectiveSortMode == SearchSortMode.oldest) {
+      merged.sort((a, b) => a.id().compareTo(b.id()));
     } else {
       merged.sort((a, b) => b.id().compareTo(a.id()));
     }
@@ -2328,6 +2394,9 @@ class HybridLoader {
           case 'male':
             matched = tagList.any((t) =>
                 t == 'male:$val' || t == 'male:$valSpaced');
+            break;
+          case 'title':
+            matched = title.contains(val) || title.contains(valSpaced);
             break;
           case 'tag':
             matched = tagList.any((t) =>

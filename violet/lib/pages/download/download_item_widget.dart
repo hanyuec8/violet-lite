@@ -283,6 +283,16 @@ class _DownloadItemWidgetState extends State<DownloadItemWidget>
     widget.onChanged();
   }
 
+  void _openArticleInfo() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    final qr = widget.item.toQueryResult();
+    if (qr != null) {
+      showArticleInfoRaw(context: context, queryResult: qr);
+    } else {
+      _showItemMenu();
+    }
+  }
+
   Future<void> _copyArticleId() async {
     final articleId = widget.item.url().trim();
     if (articleId.isEmpty) return;
@@ -671,7 +681,7 @@ class _DownloadItemWidgetState extends State<DownloadItemWidget>
       child: InkWell(
         onTap: widget.selectionMode
             ? widget.onToggleSelect
-            : (state == 0 ? _openOfflineViewer : _showItemMenu),
+            : _openArticleInfo,
         onLongPress: widget.selectionMode
             ? widget.onToggleSelect
             : (widget.onEnterSelectionMode ?? _showItemMenu),
@@ -706,15 +716,41 @@ class _DownloadItemWidgetState extends State<DownloadItemWidget>
               Positioned(
                 top: 2,
                 right: 2,
-                child: IconButton(
-                  icon: const Icon(Icons.more_vert, color: Colors.white),
-                  style: IconButton.styleFrom(
-                    backgroundColor: Colors.black38,
-                    padding: const EdgeInsets.all(4),
-                    minimumSize: const Size(28, 28),
-                  ),
-                  tooltip: '관리 메뉴',
-                  onPressed: _showItemMenu,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (state == 0) ...[
+                      IconButton(
+                        icon: const Icon(
+                          Icons.menu_book_outlined,
+                          color: Colors.white,
+                          size: 18,
+                        ),
+                        style: IconButton.styleFrom(
+                          backgroundColor: Colors.black54,
+                          padding: const EdgeInsets.all(4),
+                          minimumSize: const Size(28, 28),
+                        ),
+                        tooltip: '읽기',
+                        onPressed: _openOfflineViewer,
+                      ),
+                      const SizedBox(width: 2),
+                    ],
+                    IconButton(
+                      icon: const Icon(
+                        Icons.more_vert,
+                        color: Colors.white,
+                        size: 18,
+                      ),
+                      style: IconButton.styleFrom(
+                        backgroundColor: Colors.black38,
+                        padding: const EdgeInsets.all(4),
+                        minimumSize: const Size(28, 28),
+                      ),
+                      tooltip: '관리 메뉴',
+                      onPressed: _showItemMenu,
+                    ),
+                  ],
                 ),
               ),
             Positioned(
@@ -751,15 +787,33 @@ class _DownloadItemWidgetState extends State<DownloadItemWidget>
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onDoubleTap: _copyArticleId,
-                      child: Text(
-                        'ID: ${widget.item.url()}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white70,
-                          fontSize: 10,
-                          fontWeight: FontWeight.w500,
-                        ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'ID: ${widget.item.url()}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          InkWell(
+                            onTap: _copyArticleId,
+                            borderRadius: BorderRadius.circular(4),
+                            child: const Padding(
+                              padding: EdgeInsets.all(2),
+                              child: Icon(
+                                Icons.copy,
+                                size: 12,
+                                color: Colors.white70,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -812,7 +866,7 @@ class _DownloadItemWidgetState extends State<DownloadItemWidget>
       child: InkWell(
         onTap: widget.selectionMode
             ? widget.onToggleSelect
-            : (state == 0 ? _openOfflineViewer : _showItemMenu),
+            : _openArticleInfo,
         onLongPress: widget.selectionMode
             ? widget.onToggleSelect
             : (widget.onEnterSelectionMode ?? _showItemMenu),
@@ -841,17 +895,39 @@ class _DownloadItemWidgetState extends State<DownloadItemWidget>
                       onDoubleTap: _copyArticleId,
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 2),
-                        child: Text(
-                          'ID: ${widget.item.url()}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Settings.themeWhat.value
-                                ? Colors.grey.shade400
-                                : Colors.grey.shade600,
-                            fontWeight: FontWeight.w500,
-                          ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                'ID: ${widget.item.url()}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Settings.themeWhat.value
+                                      ? Colors.grey.shade300
+                                      : Colors.grey.shade700,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            InkWell(
+                              onTap: _copyArticleId,
+                              borderRadius: BorderRadius.circular(4),
+                              child: Padding(
+                                padding: const EdgeInsets.all(2),
+                                child: Icon(
+                                  Icons.copy,
+                                  size: 14,
+                                  color: Settings.themeWhat.value
+                                      ? Colors.grey.shade400
+                                      : Colors.grey.shade600,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -925,7 +1001,13 @@ class _DownloadItemWidgetState extends State<DownloadItemWidget>
                       tooltip: '중지',
                       onPressed: _stopDownload,
                     )
-                  else if (state != 0)
+                  else if (state == 0)
+                    IconButton(
+                      icon: const Icon(Icons.menu_book_outlined),
+                      tooltip: '읽기',
+                      onPressed: _openOfflineViewer,
+                    )
+                  else
                     IconButton(
                       icon: const Icon(Icons.play_circle_outline),
                       tooltip: '재개',

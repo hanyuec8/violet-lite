@@ -12,6 +12,7 @@ import 'package:violet/src/rust/api/nozomi.dart' as rust_nozomi;
 
 enum SearchSortMode {
   latest,
+  oldest,
   popularWeek,
   popularMonth,
   popularYear,
@@ -24,6 +25,8 @@ extension SearchSortModeExtension on SearchSortMode {
     switch (this) {
       case SearchSortMode.latest:
         return '최신순';
+      case SearchSortMode.oldest:
+        return '업로드 역순';
       case SearchSortMode.popularWeek:
         return '주간 인기순';
       case SearchSortMode.popularMonth:
@@ -41,6 +44,8 @@ extension SearchSortModeExtension on SearchSortMode {
     switch (this) {
       case SearchSortMode.latest:
         return '최근 업로드된 순서대로 표시';
+      case SearchSortMode.oldest:
+        return '가장 오래된 작품부터 순서대로 표시';
       case SearchSortMode.popularWeek:
         return '이번 주 가장 인기 있는 작품';
       case SearchSortMode.popularMonth:
@@ -151,8 +156,33 @@ class HitomiNozomi {
   static Future<List<int>> fetchGalleryIdsByOffset(
     String nozomiUrl,
     int offsetIndex,
-    int count,
-  ) async {
+    int count, {
+    bool reverse = false,
+  }) async {
+    if (reverse) {
+      final totalCount = await getTotalCount(nozomiUrl);
+      if (totalCount == null || totalCount <= 0 || offsetIndex >= totalCount) {
+        return [];
+      }
+      final tailEnd = totalCount - offsetIndex;
+      final tailStart = (tailEnd - count).clamp(0, tailEnd);
+      final fetchCount = tailEnd - tailStart;
+      if (fetchCount <= 0) return [];
+      final ids = await fetchGalleryIdsByOffset(
+        nozomiUrl,
+        tailStart,
+        fetchCount,
+      );
+      return ids.reversed.toList();
+    }
+
+    if (testFetchAllOverride != null) {
+      final all = await testFetchAllOverride!(nozomiUrl);
+      if (offsetIndex >= all.length || count <= 0) return [];
+      final end = (offsetIndex + count).clamp(0, all.length);
+      return all.sublist(offsetIndex, end);
+    }
+
     try {
       final startByte = offsetIndex * 4;
       final endByte = (offsetIndex + count) * 4 - 1;
@@ -179,7 +209,23 @@ class HitomiNozomi {
     String nozomiUrl,
     int page, {
     int pageSize = 25,
+    bool reverse = false,
   }) async {
+    if (reverse) {
+      return await fetchGalleryIdsByOffset(
+        nozomiUrl,
+        (page - 1) * pageSize,
+        pageSize,
+        reverse: true,
+      );
+    }
+    if (testFetchAllOverride != null) {
+      final all = await testFetchAllOverride!(nozomiUrl);
+      final start = (page - 1) * pageSize;
+      if (start >= all.length || pageSize <= 0) return [];
+      final end = (start + pageSize).clamp(0, all.length);
+      return all.sublist(start, end);
+    }
     try {
       final startByte = (page - 1) * pageSize * 4;
       final endByte = page * pageSize * 4 - 1;
@@ -230,6 +276,9 @@ class HitomiNozomi {
 
   /// 특정 Nozomi 인덱스의 총 작품 수를 반환합니다 (캐시 우선, 부재 시 Range 0-0 요청으로 전체 바이트 수 추출).
   static Future<int?> getTotalCount(String nozomiUrl) async {
+    if (testFetchAllOverride != null) {
+      return (await testFetchAllOverride!(nozomiUrl)).length;
+    }
     if (_totalCountCache.containsKey(nozomiUrl)) {
       return _totalCountCache[nozomiUrl];
     }
@@ -324,6 +373,7 @@ class HitomiNozomi {
       case SearchSortMode.popularYear:
         return 'https://$domain/popular/year-$lang.nozomi';
       case SearchSortMode.latest:
+      case SearchSortMode.oldest:
         return getLanguageIndexUrl(language);
     }
   }
@@ -380,6 +430,7 @@ class HitomiNozomi {
     int offsetIndex,
     int count, {
     String language = 'all',
+    bool reverse = false,
   }) async {
     var raw = tag.trim();
     if (raw.toLowerCase().startsWith('tag:')) {
@@ -392,6 +443,7 @@ class HitomiNozomi {
         getTagIndexUrl(raw, language),
         offsetIndex,
         count,
+        reverse: reverse,
       );
     }
 
@@ -399,6 +451,7 @@ class HitomiNozomi {
       getTagIndexUrl('female:$raw', language),
       offsetIndex,
       count,
+      reverse: reverse,
     );
     if (femaleIds.isNotEmpty) return femaleIds;
 
@@ -406,6 +459,7 @@ class HitomiNozomi {
       getTagIndexUrl('male:$raw', language),
       offsetIndex,
       count,
+      reverse: reverse,
     );
     if (maleIds.isNotEmpty) return maleIds;
 
@@ -413,6 +467,7 @@ class HitomiNozomi {
       getTagIndexUrl(raw, language),
       offsetIndex,
       count,
+      reverse: reverse,
     );
   }
 
@@ -617,10 +672,11 @@ class HitomiNozomi {
     return null;
   }
 
-  /// Hitomi 공식 `galleriesindex` B-Tree에서 제목 단어에 매칭되는 갤러리 ID 목록(최신순)을 조회합니다.
+  /// Hitomi 공식 `galleriesindex` B-Tree에서 제목 단어에 매칭되는 갤러리 ID 목록(최신순/역순)을 조회합니다.
   static Future<List<int>> searchTitleWordGalleryIds(
     String term, {
     String language = 'all',
+    bool reverse = false,
   }) async {
     var clean = term.trim().replaceAll('_', ' ').toLowerCase();
     clean = clean.replaceAll(RegExp(r'''^["']+|["']+$'''), '').trim();
@@ -648,7 +704,8 @@ class HitomiNozomi {
     }
 
     if (rawIds.isEmpty) return const <int>[];
-    final sorted = List<int>.from(rawIds)..sort((a, b) => b.compareTo(a));
+    final sorted = List<int>.from(rawIds)
+      ..sort((a, b) => reverse ? a.compareTo(b) : b.compareTo(a));
 
     if (language != 'all' && language.trim().isNotEmpty) {
       final langIds = await fetchAllGalleryIds(getLanguageIndexUrl(language));

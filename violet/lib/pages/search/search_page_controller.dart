@@ -226,6 +226,7 @@ class SearchPageController extends GetxController {
             0,
             0,
             0,
+            0,
           ][Settings.searchResultType.value.index];
           _itemHeight = key.value.currentContext!.size!.height + bottomPadding;
           break;
@@ -235,9 +236,9 @@ class SearchPageController extends GetxController {
 
     if (scrollController!.offset.isNaN) return;
 
-    final itemPerRow = [3, 2, 1, 1, 1][Settings.searchResultType.value.index];
+    final itemPerRow = [3, 2, 1, 1, 1, 1][Settings.searchResultType.value.index];
     const headerHeight = 76.0;
-    final fallbackHeight = [200.0, 250.0, 130.0, 130.0, 220.0][Settings.searchResultType.value.index];
+    final fallbackHeight = [200.0, 250.0, 130.0, 130.0, 220.0, 130.0][Settings.searchResultType.value.index];
     final effectiveHeight = _itemHeight > 0.1 ? _itemHeight : fallbackHeight;
     final relativeOffset = (scrollController!.offset - headerHeight).clamp(0.0, double.infinity);
     final rawRow = relativeOffset / effectiveHeight;
@@ -493,8 +494,8 @@ class SearchPageController extends GetxController {
   void _scrollToItemIndex(int index) {
     void performScroll() {
       if (scrollController == null || !scrollController!.hasClients) return;
-      final itemPerRow = [3, 2, 1, 1, 1][Settings.searchResultType.value.index];
-      final fallbackHeight = [200.0, 250.0, 130.0, 130.0, 220.0][Settings.searchResultType.value.index];
+      final itemPerRow = [3, 2, 1, 1, 1, 1][Settings.searchResultType.value.index];
+      final fallbackHeight = [200.0, 250.0, 130.0, 130.0, 220.0, 130.0][Settings.searchResultType.value.index];
       final effectiveHeight = _itemHeight > 0.1 ? _itemHeight : fallbackHeight;
       const headerHeight = 76.0;
       final targetRow = index ~/ itemPerRow;

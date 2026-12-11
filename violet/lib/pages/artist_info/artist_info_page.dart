@@ -369,7 +369,10 @@ class _ArtistInfoPageState extends State<ArtistInfoPage> {
       ffstat.forEach((key, value) {
         lff.add((key, value));
       });
-      lff.sort((x, y) => y.$2.compareTo(x.$2));
+      lff.sort((x, y) {
+        final c = y.$2.compareTo(x.$2);
+        return c != 0 ? c : x.$1.compareTo(y.$1);
+      });
 
       lffOrigin = lff;
       lff = lff.take(5).toList();

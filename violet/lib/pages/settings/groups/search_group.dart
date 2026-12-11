@@ -65,7 +65,22 @@ List<Widget> buildSearchGroup(BuildContext context, VoidCallback onReload) {
             color: Colors.grey.shade600,
           ),
         ),
-        trailing: const Icon(Icons.keyboard_arrow_right),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              icon: Icon(
+                Icons.bookmarks_outlined,
+                color: Settings.majorColor.value,
+              ),
+              tooltip: '프리셋 불러오기',
+              onPressed: () async {
+                await _showDefaultTagPresetPicker(context, onReload);
+              },
+            ),
+            const Icon(Icons.keyboard_arrow_right),
+          ],
+        ),
         onTap: () async {
           final vv = await showDialog<(int, String)?>(
             context: context,
@@ -825,4 +840,67 @@ class _MessageSearchSettingTile extends StatelessWidget {
       },
     );
   }
+}
+
+Future<void> _showDefaultTagPresetPicker(
+  BuildContext context,
+  VoidCallback onReload,
+) async {
+  final presets = Settings.searchTagPresets;
+  if (presets.isEmpty) {
+    showToast(
+      level: ToastLevel.warning,
+      message: '저장된 검색 태그 프리셋이 없습니다. 검색창에서 프리셋을 먼저 저장하세요.',
+    );
+    return;
+  }
+
+  final selected = await showDialog<SearchTagPreset>(
+    context: context,
+    builder: (dialogContext) {
+      return AlertDialog(
+        title: const Text('검색 태그 프리셋 불러오기'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ListView.separated(
+            shrinkWrap: true,
+            itemCount: presets.length,
+            separatorBuilder: (_, _) => const Divider(height: 1),
+            itemBuilder: (context, index) {
+              final preset = presets[index];
+              return ListTile(
+                leading: Icon(
+                  Icons.bookmarks_outlined,
+                  color: Settings.majorColor.value,
+                ),
+                title: Text(preset.name),
+                subtitle: Text(
+                  preset.query,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                onTap: () => Navigator.pop(dialogContext, preset),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('닫기'),
+          ),
+        ],
+      );
+    },
+  );
+
+  if (selected == null) return;
+  final normalized = selected.query.trim().replaceAll(RegExp(r'\s+'), ' ');
+  await Settings.defaultTags.setValue(normalized);
+  SearchPageController.current?.doSearch();
+  onReload();
+  showToast(
+    level: ToastLevel.check,
+    message: '기본 태그에 "${selected.name}" 프리셋을 적용했습니다.',
+  );
 }

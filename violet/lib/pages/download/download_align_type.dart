@@ -65,6 +65,12 @@ class DownloadAlignType extends StatelessWidget {
                       '제목순',
                       4,
                     ),
+                    _typeItem(
+                      context,
+                      MdiIcons.sortNumericAscending,
+                      '번호 오름차순 (낮은 번호→높은 번호)',
+                      5,
+                    ),
                   ],
                 ),
               ),

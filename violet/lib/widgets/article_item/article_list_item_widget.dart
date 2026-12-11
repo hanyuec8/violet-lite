@@ -506,8 +506,11 @@ class _DetailWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isMinimal =
+        Settings.searchResultType.value == SearchResultType.detailMinimal;
+
     return Container(
-      margin: const EdgeInsets.fromLTRB(8, 4, 4, 4),
+      margin: const EdgeInsets.fromLTRB(10, 6, 8, 6),
       child: Theme(
         data: ThemeData(
           useMaterial3: false,
@@ -515,73 +518,220 @@ class _DetailWidget extends StatelessWidget {
             color: !Settings.themeWhat.value ? Colors.black : Colors.white,
           ),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Obx(
-              () => Text(
+        child: isMinimal
+            ? _buildMinimalDetail(context)
+            : _buildStandardDetail(context),
+      ),
+    );
+  }
+
+  Widget _buildMinimalDetail(BuildContext context) {
+    final secondaryColor = Settings.themeWhat.value
+        ? Colors.grey.shade400
+        : Colors.grey.shade700;
+
+    return Obx(() {
+      final qr = c.currentQueryResult.value;
+      final typeText =
+          (qr.type() ?? qr.classname() ?? '').toString().trim();
+      final languageText = (qr.language() ?? '').toString().trim();
+      final idText = '${qr.id()}';
+
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: <Widget>[
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
                 c.title,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                  height: 1.2,
+                ),
               ),
-            ),
-            Obx(
-              () => Text(c.artist, maxLines: 1, overflow: TextOverflow.ellipsis),
-            ),
-            if (c.articleListItem.showUltra) tagArea(),
-            const Spacer(),
-            Row(
-              children: [
-                const Icon(Icons.date_range, size: 18),
-                Text(
-                  ' ${c.dateTime}',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
+              const SizedBox(height: 3),
+              Text(
+                c.artist,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 13, color: secondaryColor),
+              ),
+            ],
+          ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  if (typeText.isNotEmpty) ...[
+                    _metaBadge(typeText),
+                    const SizedBox(width: 6),
+                  ],
+                  if (languageText.isNotEmpty) ...[
+                    _metaBadge(languageText),
+                    const SizedBox(width: 6),
+                  ],
+                  Expanded(
+                    child: Text(
+                      'ID: $idText',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.end,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: secondaryColor,
+                      ),
+                    ),
                   ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  Icon(Icons.date_range, size: 15, color: secondaryColor),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      c.dateTime,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: secondaryColor,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      );
+    });
+  }
+
+  Widget _metaBadge(String text) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: Settings.majorColor.value.withOpacity(0.12),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: Settings.majorColor.value,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStandardDetail(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Obx(
+          () => Text(
+            c.title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.bold,
+              height: 1.2,
+            ),
+          ),
+        ),
+        const SizedBox(height: 2),
+        Obx(
+          () => Text(
+            c.artist,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13,
+              color: Settings.themeWhat.value
+                  ? Colors.grey.shade400
+                  : Colors.grey.shade700,
+            ),
+          ),
+        ),
+        if (c.articleListItem.showUltra) ...[
+          const SizedBox(height: 4),
+          tagArea(),
+        ],
+        const Spacer(),
+        Row(
+          children: [
+            const Icon(Icons.date_range, size: 16),
+            const SizedBox(width: 4),
+            Expanded(
+              child: Text(
+                c.dateTime,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
                 ),
-              ],
-            ),
-            const SizedBox(height: 2.0),
-            Row(
-              children: [
-                const Icon(Icons.photo, size: 18),
-                Obx(
-                  () => Text(
-                    ' ${c.imageCount.value} Page',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 4.0),
-                if (c.articleListItem.viewed != null)
-                  const Icon(MdiIcons.eyeOutline, size: 18),
-                if (c.articleListItem.viewed != null)
-                  Text(
-                    ' ${c.articleListItem.viewed} Viewed',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                if (c.articleListItem.seconds != null)
-                  const Icon(MdiIcons.clockOutline, size: 18),
-                if (c.articleListItem.seconds != null)
-                  Text(
-                    ' ${c.articleListItem.seconds} Seconds',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-              ],
+              ),
             ),
           ],
         ),
-      ),
+        const SizedBox(height: 3.0),
+        Row(
+          children: [
+            const Icon(Icons.photo, size: 16),
+            const SizedBox(width: 4),
+            Obx(
+              () => Text(
+                '${c.imageCount.value} Page',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+            if (c.articleListItem.viewed != null) ...[
+              const SizedBox(width: 8.0),
+              const Icon(MdiIcons.eyeOutline, size: 16),
+              const SizedBox(width: 4),
+              Text(
+                '${c.articleListItem.viewed} Viewed',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+            if (c.articleListItem.seconds != null) ...[
+              const SizedBox(width: 8.0),
+              const Icon(MdiIcons.clockOutline, size: 16),
+              const SizedBox(width: 4),
+              Text(
+                '${c.articleListItem.seconds} Seconds',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ],
     );
   }
 

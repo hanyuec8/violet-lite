@@ -181,9 +181,8 @@ class _ViewerPageState extends State<ViewerPage> {
 
   _jumpPage() {
     Future.delayed(const Duration(milliseconds: 100)).then((value) async {
-      if (_pageInfo.jumpPage != null) {
-        c.jump(_pageInfo.jumpPage!);
-      } else {
+      if (!mounted) return;
+      if (_pageInfo.jumpPage == null) {
         c.bookmark.value = await (await Bookmark.getInstance()).isBookmark(
           _pageInfo.id,
         );
@@ -297,6 +296,7 @@ class _ViewerPageState extends State<ViewerPage> {
         replace: _replace,
         startTimer: startTimer,
         stopTimer: stopTimer,
+        initialPage: _pageInfo.jumpPage,
       ),
       tag: getxId,
     );

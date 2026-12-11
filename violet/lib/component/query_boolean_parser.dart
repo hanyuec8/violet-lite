@@ -508,6 +508,8 @@ class _ItemMatchContext {
           final clsCompact = cls.replaceAll(RegExp(r'[\s_]+'), '');
           final valCompact = val.replaceAll(RegExp(r'[\s_]+'), '');
           return cls == val || cls == valSpaced || clsCompact == valCompact;
+        case 'title':
+          return title.contains(val) || title.contains(valSpaced);
         case 'lang':
         case 'language':
           final targetLang = _normalizeLang(val);

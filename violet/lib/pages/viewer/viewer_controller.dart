@@ -123,7 +123,7 @@ class ViewerController extends GetxController {
   /// instances declared with var can be replaced by the
   /// corresponding library implementation restrictions.
   final verticalItemScrollController = ItemScrollController();
-  var horizontalPageController = PreloadPageController();
+  late PreloadPageController horizontalPageController;
   var thumbController = ScrollController();
   final searchText = TextEditingController(text: '');
   SuggestionsController<(String, String, int)>? suggestionsController;
@@ -155,6 +155,7 @@ class ViewerController extends GetxController {
     required this.replace,
     required this.stopTimer,
     required this.startTimer,
+    int? initialPage,
   }) {
     articleId = provider.id;
     maxPage = provider.uris.length;
@@ -168,6 +169,16 @@ class ViewerController extends GetxController {
         (!Settings.disableTwoPageView.value &&
                 MediaQuery.of(context).orientation == Orientation.landscape)
             .obs;
+
+    if (initialPage != null &&
+        initialPage >= 0 &&
+        (initialPage < maxPage ||
+            (secondPageToSecondPage.value && initialPage < maxPage + 1))) {
+      page.value = initialPage;
+    }
+    horizontalPageController = PreloadPageController(
+      initialPage: onTwoPage.value ? page.value ~/ 2 : page.value,
+    );
 
     headerCache = List<Map<String, String>?>.filled(maxPage, null);
     urlCache = List<RxString?>.filled(maxPage, null);

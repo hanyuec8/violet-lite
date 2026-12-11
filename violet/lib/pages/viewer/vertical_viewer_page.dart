@@ -104,6 +104,7 @@ class _VerticalViewerPageState extends State<VerticalViewerPage>
           : const NeverScrollableScrollPhysics(),
       padding: EdgeInsets.zero,
       itemCount: c.maxPage,
+      initialScrollIndex: c.page.value,
       itemScrollController: c.verticalItemScrollController,
       itemPositionsListener: _itemPositionsListener,
       minCacheExtent: c.provider.useFileSystem ? height : height * 1.5,

@@ -31,8 +31,6 @@ import 'package:violet/pages/search/search_page_controller.dart';
 import 'package:violet/pages/search/search_page_modify.dart';
 import 'package:violet/component/hitomi/hitomi_nozomi.dart';
 import 'package:violet/pages/segment/double_tap_to_top.dart';
-import 'package:violet/pages/segment/filter_page.dart';
-import 'package:violet/pages/segment/filter_page_controller.dart';
 import 'package:violet/pages/segment/platform_navigator.dart';
 import 'package:violet/settings/settings.dart';
 import 'package:violet/style/palette.dart';
@@ -774,7 +772,7 @@ class _SearchPageState extends ThemeSwitchableState<SearchPage>
       child: SizedBox(
         height: 64,
         child: Tooltip(
-          message: '정렬 방식 (인기순 / 최신순)',
+          message: '정렬 방식 (길게 눌러 보기 모드 변경)',
           child: sortBody,
         ),
       ),
@@ -801,6 +799,10 @@ class _SearchPageState extends ThemeSwitchableState<SearchPage>
                 _buildSortRadioItem(
                   SearchSortMode.latest,
                   MdiIcons.clockOutline,
+                ),
+                _buildSortRadioItem(
+                  SearchSortMode.oldest,
+                  Icons.history,
                 ),
                 _buildSortRadioItem(
                   SearchSortMode.popularWeek,
@@ -861,23 +863,98 @@ class _SearchPageState extends ThemeSwitchableState<SearchPage>
   }
 
   alignLongPress() async {
-    final navigator = widget.searchKeyWord == null
-        ? PlatformNavigator.navigateFade
-        : PlatformNavigator.navigateSlide;
-    final currentList =
-        c.isHitomiFilterUsed.value ? c.hitomiFilterResult : c.queryResult;
-    navigator(
-      context,
-      Provider<FilterController>.value(
-        value: c.filterController,
-        child: FilterPage(queryResult: currentList),
+    final currentType = Settings.searchResultType.value;
+    final sheetBg = Settings.themeWhat.value
+        ? const Color(0xFF222225)
+        : Colors.white;
+    final selected = await showModalBottomSheet<SearchResultType>(
+      context: context,
+      backgroundColor: sheetBg,
+      barrierColor: Colors.black54,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
-    ).then((value) {
-      c.applyFilter();
-      _shouldReload = true;
-      c.searchPageNum.value = 0;
-      reloadForce();
-    });
+      builder: (sheetContext) {
+        Widget buildOption({
+          required SearchResultType type,
+          required IconData icon,
+          required String title,
+          required String subtitle,
+        }) {
+          final isSelected = currentType == type;
+          return ListTile(
+            leading: Icon(
+              icon,
+              color: isSelected ? Settings.majorColor.value : Colors.grey,
+            ),
+            title: Text(
+              title,
+              style: TextStyle(
+                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                color: isSelected ? Settings.majorColor.value : null,
+              ),
+            ),
+            subtitle: Text(subtitle, style: const TextStyle(fontSize: 12)),
+            trailing: isSelected
+                ? Icon(Icons.check, color: Settings.majorColor.value)
+                : null,
+            onTap: () => Navigator.pop(sheetContext, type),
+          );
+        }
+
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                child: Row(
+                  children: [
+                    Icon(Icons.view_quilt, color: Settings.majorColor.value),
+                    const SizedBox(width: 8),
+                    const Text(
+                      '보기 모드 선택',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              buildOption(
+                type: SearchResultType.threeGrid,
+                icon: Icons.grid_view,
+                title: '그리드뷰 (3열)',
+                subtitle: '작품을 3열 그리드로 표시',
+              ),
+              buildOption(
+                type: SearchResultType.ultra,
+                icon: Icons.view_agenda_outlined,
+                title: '디테일뷰 (태그 포함)',
+                subtitle: '썸네일, 상세 정보 및 태그 목록을 표시',
+              ),
+              buildOption(
+                type: SearchResultType.detailMinimal,
+                icon: Icons.view_headline,
+                title: '디테일(미니멀뷰)',
+                subtitle: '제목, 작가, 종류, 언어, 날짜, 품번만 간략히 표시',
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+      },
+    );
+
+    if (selected == null || selected == currentType) return;
+    await Settings.searchResultType.setValue(selected);
+    if (mounted) {
+      setState(() {
+        _shouldReload = true;
+      });
+    }
   }
 }
 
@@ -951,6 +1028,7 @@ class ResultPanelWidget extends StatelessWidget {
       case SearchResultType.bigLine:
       case SearchResultType.detail:
       case SearchResultType.ultra:
+      case SearchResultType.detailMinimal:
         if (Settings.useTabletMode.value ||
             MediaQuery.of(context).orientation == Orientation.landscape) {
           const kDetailModeColumnCount = 2;

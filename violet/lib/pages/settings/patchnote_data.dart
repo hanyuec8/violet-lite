@@ -21,6 +21,20 @@ class PatchModel {
 
 final patches = [
   PatchModel(
+    dateTime: DateTime(2026, 12, 11),
+    version: '2.2.13 Patch',
+    contents: [
+      'Search & Navigation: added search tag presets, oldest-first sort, title: and nested OR query fixes, and artist article deduplication fix',
+      'Download: added direct article info tap, visible ID copy, artist/group query batch enqueueing, and ascending ID sort',
+      'Viewer & UI: added direct loading from preview jump page, minimal detail view, and ID long-press exclude / double-tap copy in article info',
+    ],
+    contentsKorean: [
+      '검색 및 탐색: 검색 태그 프리셋 저장·적용, 업로드 역순 정렬, title:·중첩 OR 검색 및 작가 작품 누락 수정',
+      '다운로드: 카드 탭 작품 정보 바로 열기, ID 노출·복사, 작가·그룹 쿼리 일괄 추가 및 번호 오름차순 정렬 추가',
+      '뷰어 및 UI: 미리보기 점프 페이지 즉시 로딩, 디테일 미니멀뷰 추가, 작품 정보 ID 롱프레스 제외·더블탭 복사 지원',
+    ],
+  ),
+  PatchModel(
     dateTime: DateTime(2026, 12, 2),
     version: '2.2.12 Patch',
     contents: [
