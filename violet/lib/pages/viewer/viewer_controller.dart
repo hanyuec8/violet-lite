@@ -91,6 +91,7 @@ class ViewerController extends GetxController {
   var showOriginalText = false.obs;
   final RxMap<int, LabPageReport> pageTranslations = <int, LabPageReport>{}.obs;
   final Set<int> _translatingPages = <int>{};
+  final Set<int> _prefetchingPages = <int>{};
   final Map<int, ({String? filePath, String? imageUrl})> _pageImageSources = {};
   Worker? _pageTranslationWorker;
   bool _isDisposed = false;
@@ -150,14 +151,27 @@ class ViewerController extends GetxController {
   }) async {
     _pageImageSources[pageIndex] = (filePath: filePath, imageUrl: imageUrl);
     if (_isDisposed || !onDeviceTranslation.value) return;
-    if (pageTranslations.containsKey(pageIndex) || _translatingPages.contains(pageIndex)) {
+    final visibleRadius = onTwoPage.value ? 1 : 0;
+    final isCurrentOrVisible =
+        forceForeground || (pageIndex - page.value).abs() <= visibleRadius;
+
+    if (pageTranslations.containsKey(pageIndex)) {
+      // 이미 프리패치로 번역된 페이지에 진입한 경우에도 다음 페이지 프리패치를 이어서 연쇄 실행
+      if (isCurrentOrVisible) {
+        unawaited(_prefetchNextPageTranslation(pageIndex, _effectiveTranslationLang));
+      }
+      return;
+    }
+    if (_translatingPages.contains(pageIndex)) {
       return;
     }
 
     // 현재 보고 있는 페이지(또는 양면 보기의 인접 페이지)만 포그라운드로 즉시 번역.
-    // 프리로드/스크롤 대기 중인 화면 밖 페이지의 동시 폭주를 막아 UI 끊김과 타임아웃 방지.
-    final visibleRadius = onTwoPage.value ? 1 : 0;
-    if (!forceForeground && (pageIndex - page.value).abs() > visibleRadius) {
+    // 단, 바로 다음 페이지 이미지가 뒤늦게 로드됐고 현재 페이지가 이미 번역 완료 상태라면 즉시 프리패치 시작.
+    if (!isCurrentOrVisible) {
+      if (pageIndex == page.value + 1 && pageTranslations.containsKey(page.value)) {
+        unawaited(_prefetchNextPageTranslation(page.value, _effectiveTranslationLang));
+      }
       return;
     }
 
@@ -203,17 +217,22 @@ class ViewerController extends GetxController {
     final nextPage = currentPage + 1;
     if (_isDisposed || !onDeviceTranslation.value) return;
     if (nextPage < 0 || nextPage >= maxPage) return;
-    if (pageTranslations.containsKey(nextPage)) return;
-    final src = _pageImageSources[nextPage];
-    final bytes = await _readPageBytes(
-      nextPage,
-      filePath: src?.filePath,
-      imageUrl: src?.imageUrl,
-    );
-    if (bytes == null || bytes.isEmpty || _isDisposed || !onDeviceTranslation.value) {
+    if (pageTranslations.containsKey(nextPage) ||
+        _translatingPages.contains(nextPage) ||
+        _prefetchingPages.contains(nextPage)) {
       return;
     }
+    _prefetchingPages.add(nextPage);
     try {
+      final src = _pageImageSources[nextPage];
+      final bytes = await _readPageBytes(
+        nextPage,
+        filePath: src?.filePath,
+        imageUrl: src?.imageUrl,
+      );
+      if (bytes == null || bytes.isEmpty || _isDisposed || !onDeviceTranslation.value) {
+        return;
+      }
       final cacheKey = 'violet_${articleId}_p$nextPage';
       await PipelineService.instance.prefetchBytes(
         imageBytes: bytes,
@@ -225,7 +244,10 @@ class ViewerController extends GetxController {
       if (cached != null && !pageTranslations.containsKey(nextPage)) {
         pageTranslations[nextPage] = cached;
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _prefetchingPages.remove(nextPage);
+    }
   }
 
   Future<void> toggleOnDeviceTranslation(BuildContext context) async {
@@ -297,6 +319,7 @@ class ViewerController extends GetxController {
     translationPrefetcher.clear();
     pageTranslations.clear();
     _translatingPages.clear();
+    _prefetchingPages.clear();
     _pageImageSources.clear();
     if (TranslationTelemetryService.instance.enabled &&
         TranslationTelemetryService.instance.pendingCount > 0) {
