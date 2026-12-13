@@ -72,11 +72,8 @@ impl MangaNormalizer {
         }
         s = cleaned;
 
-        // 3. 만화 구어체 취한 발음/발음 뭉개짐 교정
+        // 3. 만화 구어체 극단적 오탈자/탁점 노이즈만 최소 교정 (mT5 v7은 구어체 코퍼스 학습 모델이므로 말투는 보존)
         s = s.replace("らいじょぶ", "だいじょうぶ");
-        s = s.replace("わかんない", "わからない");
-        s = s.replace("しらん", "しらない");
-        s = s.replace("すんません", "すみません");
         s = s.replace("あ゛ぁ゛っ", "あああっ");
         s = s.replace("あ゛ぁ゛", "あああ");
 
@@ -121,10 +118,46 @@ impl MangaNormalizer {
             return "기다려줘!".to_string();
         }
 
-        // 2. 어색한 끝맺음 다듬기
+        // 2. 어색한 끝맺음 및 문두 잔여 기호·과도한 존댓말 다듬기
         let mut result = trimmed.to_string();
+        if (result.starts_with("- ") || result.starts_with(", "))
+            && !ja.starts_with('-')
+            && !ja.starts_with(',')
+            && !ja.starts_with('、')
+        {
+            result = result[2..].trim_start().to_string();
+        }
+
+        let is_polite_ja = ja.contains("です")
+            || ja.contains("ます")
+            || ja.contains("ません")
+            || ja.contains("しょう")
+            || ja.contains("ください")
+            || ja.contains("ました");
+
+        if !is_polite_ja {
+            if let Some(stem) = result.strip_suffix("입니다.") {
+                result = format!("{stem}야.");
+            } else if let Some(stem) = result.strip_suffix("입니다") {
+                result = format!("{stem}야");
+            } else if let Some(s) = result.strip_suffix("습니다.") {
+                if s.ends_with("있") || s.ends_with("없") || s.ends_with("같") || s.ends_with("싫") || s.ends_with("좋") {
+                    result = format!("{s}어.");
+                }
+            }
+        }
+
         if let Some(stem) = result.strip_suffix("이다.") {
-            result = format!("{stem}야.");
+            let has_jongseong = stem
+                .chars()
+                .last()
+                .map(|c| {
+                    let code = c as u32;
+                    (0xAC00..=0xD7A3).contains(&code) && (code - 0xAC00) % 28 != 0
+                })
+                .unwrap_or(false);
+            let ending = if has_jongseong { "이야." } else { "야." };
+            result = format!("{stem}{ending}");
         }
 
         result
@@ -205,9 +238,18 @@ impl MangaTranslationEngine {
     /// 만화 빈출 구어체/관용구/감탄사 초고속 룩업 테이블 (100% 오프라인, 0ms 레이턴시)
     fn lookup_manga_dictionary(normalized: &str) -> Option<(String, String)> {
         let s = normalized.trim();
+        let compact: String = s.chars().filter(|c| !c.is_whitespace()).collect();
 
         // 1. 감사 표현 ("ありがとうねえ" 등)
-        if s == "ありがとうねえ" || s == "ありがとうね" || s == "ありがとね" || s == "ありがとー" || s == "ありがと〜" {
+        if s == "ありがとうねえ"
+            || s == "ありがとうね"
+            || s == "ありがとね"
+            || s == "ありがとー"
+            || s == "ありがと〜"
+            || s == "ありがとねぇ"
+            || s == "ありがとねー"
+            || s == "ありがとうねぇ"
+        {
             return Some(("정말 고마워~".to_string(), "I'm so grateful.".to_string()));
         }
         if s == "本当にありがとう" || s == "ほんとにありがとう" {
@@ -224,16 +266,35 @@ impl MangaTranslationEngine {
         }
 
         // 2. 사과 표현 ("ごめんねえ" 등)
-        if s == "ごめんねえ" || s == "ごめんね" || s == "ごめんな" || s == "わりい" {
+        if s == "ごめんねえ"
+            || s == "ごめんね"
+            || s == "ごめんな"
+            || s == "わりい"
+            || s == "ごめんて〜"
+            || s == "ごめんて～"
+            || s == "ごめんて"
+        {
             return Some(("미안하다니까~".to_string(), "I'm sorry~".to_string()));
         }
         if s == "ごめんなさい" || s == "すみません" {
             return Some(("죄송해요".to_string(), "I am sorry.".to_string()));
         }
 
-        // 3. 취한 말투 및 일상 만화 대사
-        if s == "だいじょうぶ だいじょうぶ…" || s == "だいじょうぶ だいじょうぶ..." || s == "だいじょうぶ だいじょうぶ" {
+        // 3. 취한 말투 및 일상 만화 대사 (공백 유무 무관 매칭)
+        if compact == "だいじょうぶだいじょうぶ…"
+            || compact == "だいじょうぶだいじょうぶ..."
+            || compact == "だいじょうぶだいじょうぶ"
+        {
             return Some(("난 괜찮아, 난 괜찮아...".to_string(), "I'm fine, I'm fine...".to_string()));
+        }
+        if s == "…あの" || s == "...あの" || s == "あの…" || s == "あの..." {
+            return Some(("...저기".to_string(), "...Um".to_string()));
+        }
+        if s == "そ、そうか…" || s == "そ、そうか..." || s == "そうか…" || s == "そうか..." {
+            return Some(("그, 그런가...".to_string(), "I, I see...".to_string()));
+        }
+        if s == "ええええっ…" || s == "ええええっ..." || s == "えええっ…" || s == "えええっ..." {
+            return Some(("에에에엣...".to_string(), "Eeeeh...".to_string()));
         }
         if s == "なんでそんなになるまで飲んだの" || s == "なんでそんなになるまで飲んだの？" {
             return Some(("왜 그렇게 될 때까지 마신 거야?".to_string(), "Why did you drink until you were like that?".to_string()));
@@ -260,6 +321,39 @@ impl MangaTranslationEngine {
         }
         if s == "うっ…" || s == "くっ…" || s == "ぐっ…" {
             return Some(("큭...".to_string(), "Ugh...".to_string()));
+        }
+        if s == "お!" || s == "お！" || s == "おっ!" || s == "おっ！" {
+            return Some(("오!".to_string(), "Oh!".to_string()));
+        }
+        if s == "え？" || s == "え?" || s == "えっ？" || s == "えっ?" {
+            return Some(("에?".to_string(), "Huh?".to_string()));
+        }
+        if s == "えっ!?" || s == "えっ！？" {
+            return Some(("에엣!?".to_string(), "What!?".to_string()));
+        }
+        if s == "マジで？" || s == "マジで?" {
+            return Some(("진짜로?".to_string(), "Seriously?".to_string()));
+        }
+        if s == "わーったよ" || s == "わかったよ" {
+            return Some(("알겠어".to_string(), "Got it.".to_string()));
+        }
+        if s == "ちょっと待って" || s == "ちょっと待って…" || s == "ちょっと待って..." {
+            return Some(("잠깐만 기다려".to_string(), "Wait a second.".to_string()));
+        }
+        if s == "はあああ!?" || s == "はぁああ!?" || s == "はぁああ！？" || s == "はあああ！？" {
+            return Some(("하아아!?".to_string(), "Haaah!?".to_string()));
+        }
+        if s == "おっけ" || s == "おっけ。" || s == "おっけー" {
+            return Some(("오케이.".to_string(), "Okay.".to_string()));
+        }
+        if s == "寝れるかぁああ!!" || s == "寝れるかぁああ！！" || s == "寝れるかぁあああ!!" || s == "寝れるかぁあああ！！" {
+            return Some(("잘 수 있겠냐고!!".to_string(), "How could I possibly sleep!!".to_string()));
+        }
+        if s == "ヤれヤれー。" || s == "ヤれヤれー" || s == "やれやれー。" {
+            return Some(("해버려, 해버려.".to_string(), "Do it, do it.".to_string()));
+        }
+        if s == "下着屋!?" || s == "下着屋！？" {
+            return Some(("속옷 가게!?".to_string(), "A lingerie shop!?".to_string()));
         }
 
         None

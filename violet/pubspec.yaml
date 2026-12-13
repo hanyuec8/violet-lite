@@ -131,6 +131,7 @@ dependencies:
   connectivity_plus: ^6.1.3
   rhttp: ^0.15.1
   flutter_file_dialog: ^3.0.3
+  flutter_onnxruntime: ^1.9.1
 
 dev_dependencies:
   flutter_test:
@@ -178,6 +179,7 @@ flutter:
     - assets/icons/pixiv.ico
     - assets/database/expunged.db
     - assets/artists_collection.json
+    - assets/dict/ja_fastpath_v1.json
 
     - shorebird.yaml
 

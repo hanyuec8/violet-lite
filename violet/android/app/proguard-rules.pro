@@ -7,3 +7,5 @@
 -keep class io.flutter.plugins.**  { *; }
 -dontwarn io.flutter.embedding.**
 -keep class de.prosiebensat1digital.** { *; }
+-keep class com.gtbluesky.flutter_onnxruntime.** { *; }
+-keep class ai.onnxruntime.** { *; }

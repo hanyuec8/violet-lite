@@ -4,14 +4,19 @@
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
 import 'api/article_filter.dart';
+import 'api/device_probe.dart';
 import 'api/grouping.dart';
 import 'api/hangul.dart';
 import 'api/html_parser.dart';
 import 'api/image_hash.dart';
 import 'api/index_sync.dart';
+import 'api/llama_runner.dart';
 import 'api/manga_vision.dart';
 import 'api/message_search.dart';
+import 'api/ml_ops.dart';
 import 'api/nozomi.dart';
+import 'api/ort_advanced.dart';
+import 'api/ort_runner.dart';
 import 'api/simple.dart';
 import 'api/tag_index_store.dart';
 import 'api/translation.dart';
@@ -42,12 +47,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
+  LlamaInferenceConfig dco_decode_box_autoadd_llama_inference_config(
+    dynamic raw,
+  );
+
+  @protected
   MobileSearchFilter dco_decode_box_autoadd_mobile_search_filter(dynamic raw);
+
+  @protected
+  PpOcrTensorResult dco_decode_box_autoadd_pp_ocr_tensor_result(dynamic raw);
 
   @protected
   PreprocessAndDetectResult dco_decode_box_autoadd_preprocess_and_detect_result(
     dynamic raw,
   );
+
+  @protected
+  PreprocessForDetectorResult
+  dco_decode_box_autoadd_preprocess_for_detector_result(dynamic raw);
 
   @protected
   PreprocessedMangaPage dco_decode_box_autoadd_preprocessed_manga_page(
@@ -65,6 +82,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CleanedLineCrop dco_decode_cleaned_line_crop(dynamic raw);
+
+  @protected
+  DeviceCapabilityInfo dco_decode_device_capability_info(dynamic raw);
 
   @protected
   EhArticleParsed dco_decode_eh_article_parsed(dynamic raw);
@@ -155,6 +175,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Uint32List> dco_decode_list_list_prim_u_32_strict(dynamic raw);
 
   @protected
+  List<Uint8List> dco_decode_list_list_prim_u_8_strict(dynamic raw);
+
+  @protected
   List<MangaTranslationResult> dco_decode_list_manga_translation_result(
     dynamic raw,
   );
@@ -163,7 +186,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MobileMessageHit> dco_decode_list_mobile_message_hit(dynamic raw);
 
   @protected
+  List<String?> dco_decode_list_opt_String(dynamic raw);
+
+  @protected
+  List<double> dco_decode_list_prim_f_32_loose(dynamic raw);
+
+  @protected
   Float32List dco_decode_list_prim_f_32_strict(dynamic raw);
+
+  @protected
+  List<int> dco_decode_list_prim_i_32_loose(dynamic raw);
+
+  @protected
+  Int32List dco_decode_list_prim_i_32_strict(dynamic raw);
 
   @protected
   List<int> dco_decode_list_prim_u_32_loose(dynamic raw);
@@ -188,6 +223,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<TextBoxInput> dco_decode_list_text_box_input(dynamic raw);
+
+  @protected
+  LlamaBatchResult dco_decode_llama_batch_result(dynamic raw);
+
+  @protected
+  LlamaInferenceConfig dco_decode_llama_inference_config(dynamic raw);
+
+  @protected
+  LlamaRunnerStatus dco_decode_llama_runner_status(dynamic raw);
 
   @protected
   MangaNormalizer dco_decode_manga_normalizer(dynamic raw);
@@ -230,8 +274,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PpOcrTensorResult? dco_decode_opt_box_autoadd_pp_ocr_tensor_result(
+    dynamic raw,
+  );
+
+  @protected
   PreprocessAndDetectResult?
   dco_decode_opt_box_autoadd_preprocess_and_detect_result(dynamic raw);
+
+  @protected
+  PreprocessForDetectorResult?
+  dco_decode_opt_box_autoadd_preprocess_for_detector_result(dynamic raw);
 
   @protected
   PreprocessedMangaPage? dco_decode_opt_box_autoadd_preprocessed_manga_page(
@@ -256,7 +309,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  PpOcrTensorResult dco_decode_pp_ocr_tensor_result(dynamic raw);
+
+  @protected
   PreprocessAndDetectResult dco_decode_preprocess_and_detect_result(
+    dynamic raw,
+  );
+
+  @protected
+  PreprocessForDetectorResult dco_decode_preprocess_for_detector_result(
     dynamic raw,
   );
 
@@ -309,12 +370,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
+  LlamaInferenceConfig sse_decode_box_autoadd_llama_inference_config(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   MobileSearchFilter sse_decode_box_autoadd_mobile_search_filter(
     SseDeserializer deserializer,
   );
 
   @protected
+  PpOcrTensorResult sse_decode_box_autoadd_pp_ocr_tensor_result(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PreprocessAndDetectResult sse_decode_box_autoadd_preprocess_and_detect_result(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PreprocessForDetectorResult
+  sse_decode_box_autoadd_preprocess_for_detector_result(
     SseDeserializer deserializer,
   );
 
@@ -338,6 +415,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CleanedLineCrop sse_decode_cleaned_line_crop(SseDeserializer deserializer);
+
+  @protected
+  DeviceCapabilityInfo sse_decode_device_capability_info(
+    SseDeserializer deserializer,
+  );
 
   @protected
   EhArticleParsed sse_decode_eh_article_parsed(SseDeserializer deserializer);
@@ -454,6 +536,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<Uint8List> sse_decode_list_list_prim_u_8_strict(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<MangaTranslationResult> sse_decode_list_manga_translation_result(
     SseDeserializer deserializer,
   );
@@ -464,7 +551,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<String?> sse_decode_list_opt_String(SseDeserializer deserializer);
+
+  @protected
+  List<double> sse_decode_list_prim_f_32_loose(SseDeserializer deserializer);
+
+  @protected
   Float32List sse_decode_list_prim_f_32_strict(SseDeserializer deserializer);
+
+  @protected
+  List<int> sse_decode_list_prim_i_32_loose(SseDeserializer deserializer);
+
+  @protected
+  Int32List sse_decode_list_prim_i_32_strict(SseDeserializer deserializer);
 
   @protected
   List<int> sse_decode_list_prim_u_32_loose(SseDeserializer deserializer);
@@ -495,6 +594,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<TextBoxInput> sse_decode_list_text_box_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LlamaBatchResult sse_decode_llama_batch_result(SseDeserializer deserializer);
+
+  @protected
+  LlamaInferenceConfig sse_decode_llama_inference_config(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LlamaRunnerStatus sse_decode_llama_runner_status(
     SseDeserializer deserializer,
   );
 
@@ -549,8 +661,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PpOcrTensorResult? sse_decode_opt_box_autoadd_pp_ocr_tensor_result(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PreprocessAndDetectResult?
   sse_decode_opt_box_autoadd_preprocess_and_detect_result(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PreprocessForDetectorResult?
+  sse_decode_opt_box_autoadd_preprocess_for_detector_result(
     SseDeserializer deserializer,
   );
 
@@ -579,7 +702,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  PpOcrTensorResult sse_decode_pp_ocr_tensor_result(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PreprocessAndDetectResult sse_decode_preprocess_and_detect_result(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PreprocessForDetectorResult sse_decode_preprocess_for_detector_result(
     SseDeserializer deserializer,
   );
 
@@ -641,14 +774,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_llama_inference_config(
+    LlamaInferenceConfig self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_mobile_search_filter(
     MobileSearchFilter self,
     SseSerializer serializer,
   );
 
   @protected
+  void sse_encode_box_autoadd_pp_ocr_tensor_result(
+    PpOcrTensorResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_preprocess_and_detect_result(
     PreprocessAndDetectResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_preprocess_for_detector_result(
+    PreprocessForDetectorResult self,
     SseSerializer serializer,
   );
 
@@ -676,6 +827,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_cleaned_line_crop(
     CleanedLineCrop self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_device_capability_info(
+    DeviceCapabilityInfo self,
     SseSerializer serializer,
   );
 
@@ -827,6 +984,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_list_prim_u_8_strict(
+    List<Uint8List> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_manga_translation_result(
     List<MangaTranslationResult> self,
     SseSerializer serializer,
@@ -839,8 +1002,29 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_opt_String(List<String?> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_prim_f_32_loose(
+    List<double> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_f_32_strict(
     Float32List self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_prim_i_32_loose(
+    List<int> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_prim_i_32_strict(
+    Int32List self,
     SseSerializer serializer,
   );
 
@@ -886,6 +1070,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_text_box_input(
     List<TextBoxInput> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_llama_batch_result(
+    LlamaBatchResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_llama_inference_config(
+    LlamaInferenceConfig self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_llama_runner_status(
+    LlamaRunnerStatus self,
     SseSerializer serializer,
   );
 
@@ -956,8 +1158,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_pp_ocr_tensor_result(
+    PpOcrTensorResult? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_preprocess_and_detect_result(
     PreprocessAndDetectResult? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_preprocess_for_detector_result(
+    PreprocessForDetectorResult? self,
     SseSerializer serializer,
   );
 
@@ -992,8 +1206,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_pp_ocr_tensor_result(
+    PpOcrTensorResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_preprocess_and_detect_result(
     PreprocessAndDetectResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_preprocess_for_detector_result(
+    PreprocessForDetectorResult self,
     SseSerializer serializer,
   );
 
