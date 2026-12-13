@@ -18,7 +18,7 @@ class MangaTranslationPipeline {
   Future<rust_vision.PreprocessedMangaPage?> preprocessGrayscale(
     Uint8List imageBytes, {
     int maxLongEdge = 1280,
-  }) {
+  }) async {
     return rust_vision.preprocessMangaGrayscale(
       bytes: imageBytes,
       maxLongEdge: maxLongEdge,
@@ -34,7 +34,7 @@ class MangaTranslationPipeline {
     int borderPx = 3,
     double minWhiteRatio = 0.75,
     bool allowInverted = true,
-  }) {
+  }) async {
     return rust_vision.filterSpeechBubbles(
       lumaBytes: lumaBytes,
       width: width,
@@ -53,7 +53,7 @@ class MangaTranslationPipeline {
     required int height,
     required List<rust_vision.BubbleEraseRegion> regions,
     int dilationPx = 2,
-  }) {
+  }) async {
     return rust_vision.eraseBubbleTextZeroAi(
       lumaBytes: lumaBytes,
       width: width,
