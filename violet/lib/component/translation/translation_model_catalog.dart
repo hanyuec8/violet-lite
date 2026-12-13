@@ -114,8 +114,8 @@ class TranslationModelCatalog {
 
   static final ModelBenchmarkProfile tier1Profile = ModelBenchmarkProfile(
     tier: LlamaTier.tier1,
-    displayName: 'HY-MT1.5 1.6B (통합 고품질)',
-    shortTag: '일·영·중 통합',
+    displayName: '고품질 번역 (HY-MT)',
+    shortTag: '일·영·중',
     sizeBytes: LlamaCatalogSpec.tier1.estimatedSizeBytes,
     supportedLanguages: const ['ja', 'en', 'zh'],
     chrfPp: 36.45,
@@ -129,14 +129,14 @@ class TranslationModelCatalog {
       DeviceTierClass.midHighGpu: 4.50,
       DeviceTierClass.standardCpu: 9.20,
     },
-    qualityNote: '문맥·구어체·장문 대사 표현력 우수 · 일본어/영어/중국어 지원',
-    speedNote: 'NPU/GPU 환경에서 페이지당 약 2~4초대 안정적 번역',
+    qualityNote: '문맥과 말투가 약 10% 더 자연스러움 · 일/영/중 지원',
+    speedNote: '안정적인 속도',
   );
 
   static final ModelBenchmarkProfile tier2Profile = ModelBenchmarkProfile(
     tier: LlamaTier.tier2,
-    displayName: 'Qwen3 0.47B (일본어 고속 경량)',
-    shortTag: '일본어 전용 · 초고속',
+    displayName: '빠른 번역 (Qwen3)',
+    shortTag: '일본어 전용',
     sizeBytes: LlamaCatalogSpec.tier2.estimatedSizeBytes,
     supportedLanguages: const ['ja'],
     chrfPp: 33.00,
@@ -150,8 +150,8 @@ class TranslationModelCatalog {
       DeviceTierClass.midHighGpu: 1.85,
       DeviceTierClass.standardCpu: 1.40,
     },
-    qualityNote: '짧은 대사 위주 빠른 직역·의역 · 일본어→한국어 전용',
-    speedNote: '저사양·CPU 전용 기기에서도 발열 적고 초고속 출력',
+    qualityNote: '짧은 대사에 적합 · 일본어만 지원',
+    speedNote: '가볍고 빠른 출력',
   );
 
   static const List<SampleTranslationPair> sampleComparisons = [
@@ -186,6 +186,8 @@ class TranslationModelCatalog {
     final tokDiff = qwenTok - hymtTok;
     final ratio = hymtTok > 0 ? qwenTok / hymtTok : 1.0;
     final chrfDiff = tier1Profile.chrfPp - tier2Profile.chrfPp;
+    final qualityPct =
+        tier2Profile.chrfPp > 0 ? ((chrfDiff / tier2Profile.chrfPp) * 100).round() : 10;
 
     return ModelComparisonDelta(
       deviceClass: deviceClass,
@@ -196,9 +198,8 @@ class TranslationModelCatalog {
       speedRatio: ratio,
       chrfPpDiff: chrfDiff,
       speedSummary:
-          'Qwen3가 평균 +${tokDiff.toStringAsFixed(0)} tok/s (약 ${ratio.toStringAsFixed(1)}배) 더 빠른 출력',
-      qualitySummary:
-          'HY-MT1.5가 번역 품질 +${chrfDiff.toStringAsFixed(2)} chrF++ 우위 (장문·문맥·영/중 지원)',
+          '평균 +${tokDiff.toStringAsFixed(0)} 토큰/초 (약 ${ratio.toStringAsFixed(1)}배 빠름)',
+      qualitySummary: '번역 품질 약 +$qualityPct% 더 자연스러움 (chrF++ +${chrfDiff.toStringAsFixed(1)})',
     );
   }
 
@@ -209,9 +210,8 @@ class TranslationModelCatalog {
         deviceClass: DeviceTierClass.standardCpu,
         recommendedTier: LlamaTier.tier2,
         recommendedBackend: LlamaBackend.cpu,
-        headline: 'Qwen3 0.47B (일본어 고속 경량) 추천',
-        rationale:
-            '기기 사양을 자동 확인할 수 없어 호환성과 속도가 검증된 경량 모델을 우선 추천합니다. (영/중 번역 필요 시 HY-MT1.5 선택)',
+        headline: '빠른 번역 (Qwen3)을 추천해요',
+        rationale: '대부분의 기기에서 가볍고 빠르게 동작해요. 영/중 번역이 필요하면 HY-MT를 선택하세요.',
         bundleTotalBytes: defaultBundleBytes(LlamaTier.tier2),
         isFallbackProbe: true,
       );
@@ -219,7 +219,6 @@ class TranslationModelCatalog {
 
     final recTier = capability.recommendedTier;
     final recBackend = capability.recommendedBackend;
-    final ramGb = (capability.rawProbe.totalRamMb / 1024.0).toStringAsFixed(1);
 
     switch (capability.deviceClass) {
       case DeviceTierClass.flagshipNpu:
@@ -228,9 +227,8 @@ class TranslationModelCatalog {
           deviceClass: capability.deviceClass,
           recommendedTier: recTier,
           recommendedBackend: recBackend,
-          headline: 'HY-MT1.5 1.6B (통합 고품질) 추천',
-          rationale:
-              'Hexagon NPU와 ${ramGb}GB RAM이 감지되어 고품질 3개 언어 통합 모델을 쾌적하게 실행할 수 있습니다.',
+          headline: '고품질 번역 (HY-MT)을 추천해요',
+          rationale: '기기 성능이 충분해 일본어·영어·중국어를 가장 자연스럽게 번역할 수 있어요.',
           bundleTotalBytes: defaultBundleBytes(recTier),
           isFallbackProbe: false,
         );
@@ -240,9 +238,8 @@ class TranslationModelCatalog {
           deviceClass: capability.deviceClass,
           recommendedTier: recTier,
           recommendedBackend: recBackend,
-          headline: 'HY-MT1.5 1.6B (통합 고품질) 추천',
-          rationale:
-              'Vulkan GPU와 ${ramGb}GB RAM 환경입니다. 번역 품질 우선이면 HY-MT1.5, 빠른 페이지 전환이 우선이면 Qwen3를 선택하세요.',
+          headline: '고품질 번역 (HY-MT)을 추천해요',
+          rationale: '품질이 우선이면 HY-MT, 더 빠른 속도가 우선이면 Qwen3를 선택하세요.',
           bundleTotalBytes: defaultBundleBytes(recTier),
           isFallbackProbe: false,
         );
@@ -252,9 +249,8 @@ class TranslationModelCatalog {
           deviceClass: capability.deviceClass,
           recommendedTier: recTier,
           recommendedBackend: recBackend,
-          headline: 'Qwen3 0.47B (일본어 고속 경량) 추천',
-          rationale:
-              'RAM ${ramGb}GB / CPU 중심 환경이므로 메모리 부담과 대기 시간이 적은 초경량 일본어 모델을 추천합니다.',
+          headline: '빠른 번역 (Qwen3)을 추천해요',
+          rationale: '가볍고 빠르게 동작해 대기 시간과 발열 부담이 적어요.',
           bundleTotalBytes: defaultBundleBytes(recTier),
           isFallbackProbe: false,
         );

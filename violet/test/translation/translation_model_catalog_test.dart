@@ -52,8 +52,8 @@ void main() {
     expect(delta.outputTokPerSecDiff, greaterThan(0));
     expect(delta.speedRatio, greaterThan(1.5));
     expect(delta.chrfPpDiff, closeTo(3.45, 0.05));
-    expect(delta.speedSummary, contains('tok/s'));
-    expect(delta.qualitySummary, contains('chrF++'));
+    expect(delta.speedSummary, contains('토큰/초'));
+    expect(delta.qualitySummary, contains('번역 품질'));
   });
 
   test('supportsLanguage enforces HY-MT1.5-only rule for EN and ZH', () {
