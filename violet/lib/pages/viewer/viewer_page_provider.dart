@@ -15,6 +15,7 @@ class ViewerPageProvider {
   final String title;
   final List<QueryResult>? usableTabList;
   final int? jumpPage;
+  final String? language;
 
   ViewerPageProvider({
     this.useFileSystem = false,
@@ -27,5 +28,6 @@ class ViewerPageProvider {
     this.headers,
     this.usableTabList,
     this.jumpPage,
+    this.language,
   });
 }

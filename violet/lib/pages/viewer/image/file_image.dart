@@ -1,12 +1,14 @@
 // This source code is a part of Project Violet.
 // Copyright (C) 2020-2024. violet-team. Licensed under the Apache-2.0 License.
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:extended_image/extended_image.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:violet/pages/segment/platform_navigator.dart';
+import 'package:violet/pages/viewer/overlay/translated_bubble_overlay.dart';
 import 'package:violet/pages/viewer/vertical_viewer_page.dart';
 import 'package:violet/pages/viewer/viewer_controller.dart';
 import 'package:violet/settings/settings.dart';
@@ -105,6 +107,7 @@ class _FileImageState extends State<FileImage> {
     final ImageInfo? imageInfo = state.extendedImageInfo;
     if (imageInfo != null && !_loaded) {
       _loaded = true;
+      unawaited(c.translatePageIfEnabled(widget.index, filePath: widget.path));
       if (widget.heightCallback != null) {
         final width = MediaQuery.of(context).size.width;
         final aspectRatio = imageInfo.image.width / imageInfo.image.height;
@@ -112,6 +115,23 @@ class _FileImageState extends State<FileImage> {
       }
     }
 
-    return state.completedWidget;
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        state.completedWidget,
+        Positioned.fill(
+          child: Obx(() {
+            if (!c.onDeviceTranslation.value) {
+              return const SizedBox.shrink();
+            }
+            return TranslatedBubbleOverlay(
+              report: c.pageTranslations[widget.index],
+              showOriginal: c.showOriginalText.value,
+              fit: BoxFit.fill,
+            );
+          }),
+        ),
+      ],
+    );
   }
 }

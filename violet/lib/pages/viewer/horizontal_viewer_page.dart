@@ -1,6 +1,7 @@
 // This source code is a part of Project Violet.
 // Copyright (C) 2020-2024. violet-team. Licensed under the Apache-2.0 License.
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -12,6 +13,7 @@ import 'package:photo_view/photo_view_gallery.dart';
 import 'package:violet/pages/segment/platform_navigator.dart';
 import 'package:violet/pages/viewer/image/image_crop_bookmark.dart';
 import 'package:violet/pages/viewer/others/photo_view_gallery.dart';
+import 'package:violet/pages/viewer/overlay/translated_bubble_overlay.dart';
 import 'package:violet/pages/viewer/viewer_controller.dart';
 import 'package:violet/pages/viewer/widget/tap_litstener.dart';
 import 'package:violet/settings/settings.dart';
@@ -309,16 +311,39 @@ class _HorizontalViewerPageState extends State<HorizontalViewerPage> {
           ],
         );
       } else {
-        viewWidget = PhotoView(
-          imageProvider: ExtendedFileImageProvider(
-            File(c.provider.uris[index]),
-            imageCacheName: c.provider.uris[index],
-          ),
-          filterQuality: SettingsWrapper.imageQuality,
-          initialScale: PhotoViewComputedScale.contained,
-          minScale: PhotoViewComputedScale.contained * 1.0,
-          maxScale: PhotoViewComputedScale.contained * 5.0,
-          gestureDetectorBehavior: HitTestBehavior.opaque,
+        viewWidget = Stack(
+          fit: StackFit.expand,
+          children: [
+            PhotoView(
+              imageProvider: ExtendedFileImageProvider(
+                File(c.provider.uris[index]),
+                imageCacheName: c.provider.uris[index],
+              ),
+              filterQuality: SettingsWrapper.imageQuality,
+              initialScale: PhotoViewComputedScale.contained,
+              minScale: PhotoViewComputedScale.contained * 1.0,
+              maxScale: PhotoViewComputedScale.contained * 5.0,
+              gestureDetectorBehavior: HitTestBehavior.opaque,
+            ),
+            Positioned.fill(
+              child: Obx(() {
+                if (!c.onDeviceTranslation.value) {
+                  return const SizedBox.shrink();
+                }
+                unawaited(
+                  c.translatePageIfEnabled(
+                    index,
+                    filePath: c.provider.uris[index],
+                  ),
+                );
+                return TranslatedBubbleOverlay(
+                  report: c.pageTranslations[index],
+                  showOriginal: c.showOriginalText.value,
+                  fit: BoxFit.contain,
+                );
+              }),
+            ),
+          ],
         );
       }
     } else if (c.provider.useProvider) {
@@ -403,24 +428,47 @@ class _HorizontalViewerPageState extends State<HorizontalViewerPage> {
                 ),
               );
             } else {
-              return Obx(
-                () => PhotoView(
-                  imageProvider: ExtendedNetworkImageProvider(
-                    c.urlCache[index]!.value,
-                    headers: c.headerCache[index],
-                    cache: true,
-                    cacheMaxAge: const Duration(hours: 6),
-                    retries: 10,
-                    timeRetry: const Duration(milliseconds: 300),
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  Obx(
+                    () => PhotoView(
+                      imageProvider: ExtendedNetworkImageProvider(
+                        c.urlCache[index]!.value,
+                        headers: c.headerCache[index],
+                        cache: true,
+                        cacheMaxAge: const Duration(hours: 6),
+                        retries: 10,
+                        timeRetry: const Duration(milliseconds: 300),
+                      ),
+                      filterQuality: SettingsWrapper.getImageQuality(
+                        c.imgQuality.value,
+                      ),
+                      initialScale: PhotoViewComputedScale.contained,
+                      minScale: PhotoViewComputedScale.contained * 1.0,
+                      maxScale: PhotoViewComputedScale.contained * 5.0,
+                      gestureDetectorBehavior: HitTestBehavior.opaque,
+                    ),
                   ),
-                  filterQuality: SettingsWrapper.getImageQuality(
-                    c.imgQuality.value,
+                  Positioned.fill(
+                    child: Obx(() {
+                      if (!c.onDeviceTranslation.value) {
+                        return const SizedBox.shrink();
+                      }
+                      unawaited(
+                        c.translatePageIfEnabled(
+                          index,
+                          imageUrl: c.urlCache[index]?.value,
+                        ),
+                      );
+                      return TranslatedBubbleOverlay(
+                        report: c.pageTranslations[index],
+                        showOriginal: c.showOriginalText.value,
+                        fit: BoxFit.contain,
+                      );
+                    }),
                   ),
-                  initialScale: PhotoViewComputedScale.contained,
-                  minScale: PhotoViewComputedScale.contained * 1.0,
-                  maxScale: PhotoViewComputedScale.contained * 5.0,
-                  gestureDetectorBehavior: HitTestBehavior.opaque,
-                ),
+                ],
               );
             }
           }

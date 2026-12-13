@@ -1,6 +1,8 @@
 // This source code is a part of Project Violet.
 // Copyright (C) 2020-2024. violet-team. Licensed under the Apache-2.0 License.
 
+import 'dart:async';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:extended_image/extended_image.dart';
 import 'package:flutter/material.dart';
@@ -8,6 +10,7 @@ import 'package:get/get.dart';
 import 'package:violet/component/app_cache_manager.dart';
 import 'package:violet/log/log.dart';
 import 'package:violet/pages/segment/platform_navigator.dart';
+import 'package:violet/pages/viewer/overlay/translated_bubble_overlay.dart';
 import 'package:violet/pages/viewer/viewer_controller.dart';
 import 'package:violet/settings/settings.dart';
 import 'package:violet/settings/settings_wrapper.dart';
@@ -177,15 +180,19 @@ class _ProviderImageState extends State<ProviderImage> {
         !_loaded) {
       _loaded = true;
       c.isImageLoaded[widget.index] = true;
+      unawaited(
+        c.translatePageIfEnabled(widget.index, imageUrl: widget.imgUrl),
+      );
       if (imageInfo != null && widget.heightCallback != null) {
         final width = MediaQuery.of(context).size.width;
         final aspectRatio = imageInfo.image.width / imageInfo.image.height;
         final height = (width / aspectRatio - 1.5).floor().toDouble();
         widget.heightCallback!(height);
       }
-      return widget.imageWidgetBuilder != null
+      final base = widget.imageWidgetBuilder != null
           ? widget.imageWidgetBuilder!(context, state.completedWidget)
           : state.completedWidget;
+      return _withTranslationOverlay(base);
     } else if (state.extendedImageLoadState == LoadState.loading) {
       return SizedBox(
         height: c.estimatedImgHeight[widget.index] != 0
@@ -208,6 +215,27 @@ class _ProviderImageState extends State<ProviderImage> {
 
     c.isImageLoaded[widget.index] = true;
 
-    return state.completedWidget;
+    return _withTranslationOverlay(state.completedWidget);
+  }
+
+  Widget _withTranslationOverlay(Widget child) {
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        child,
+        Positioned.fill(
+          child: Obx(() {
+            if (!c.onDeviceTranslation.value) {
+              return const SizedBox.shrink();
+            }
+            return TranslatedBubbleOverlay(
+              report: c.pageTranslations[widget.index],
+              showOriginal: c.showOriginalText.value,
+              fit: BoxFit.fill,
+            );
+          }),
+        ),
+      ],
+    );
   }
 }

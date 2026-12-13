@@ -303,6 +303,7 @@ class _ArticleListItemWidgetState extends State<ArticleListItemWidget>
               id: data.queryResult.id(),
               title: data.queryResult.title(),
               usableTabList: data.usableTabList,
+              language: data.queryResult.language(),
             ),
             child: const ViewerPage(),
           );

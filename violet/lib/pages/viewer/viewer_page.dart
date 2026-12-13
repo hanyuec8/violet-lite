@@ -381,6 +381,7 @@ class _ViewerPageState extends State<ViewerPage> {
                 id: article.id(),
                 title: article.title(),
                 usableTabList: _pageInfo.usableTabList,
+                language: article.language(),
               ),
               child: const ViewerPage(),
             ),
