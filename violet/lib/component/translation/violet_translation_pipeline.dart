@@ -219,6 +219,9 @@ class PipelineService {
   bool isCached(String language, String cacheKey) =>
       _pageCache.containsKey(_makeCacheKey(language, cacheKey));
 
+  LabPageReport? getCached(String language, String cacheKey) =>
+      _pageCache[_makeCacheKey(language, cacheKey)];
+
   void clearCache() {
     _prefetchEpoch++;
     _pageCache.clear();

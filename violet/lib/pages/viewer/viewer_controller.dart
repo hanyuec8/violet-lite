@@ -135,7 +135,7 @@ class ViewerController extends GetxController {
           if (bytes.isNotEmpty) return bytes;
         }
         if (attempt < 5) {
-          await Future<void>.delayed(const Duration(milliseconds: 120));
+          await Future<void>.delayed(const Duration(milliseconds: 40));
         }
       }
     }
@@ -214,11 +214,17 @@ class ViewerController extends GetxController {
       return;
     }
     try {
+      final cacheKey = 'violet_${articleId}_p$nextPage';
       await PipelineService.instance.prefetchBytes(
         imageBytes: bytes,
         language: lang,
-        cacheKey: 'violet_${articleId}_p$nextPage',
+        cacheKey: cacheKey,
       );
+      if (_isDisposed || !onDeviceTranslation.value) return;
+      final cached = PipelineService.instance.getCached(lang, cacheKey);
+      if (cached != null && !pageTranslations.containsKey(nextPage)) {
+        pageTranslations[nextPage] = cached;
+      }
     } catch (_) {}
   }
 
