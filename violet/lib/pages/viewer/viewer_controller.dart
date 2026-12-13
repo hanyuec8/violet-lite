@@ -92,6 +92,7 @@ class ViewerController extends GetxController {
   final RxMap<int, LabPageReport> pageTranslations = <int, LabPageReport>{}.obs;
   final Set<int> _translatingPages = <int>{};
   final Map<int, ({String? filePath, String? imageUrl})> _pageImageSources = {};
+  Worker? _pageTranslationWorker;
   bool _isDisposed = false;
 
   late final MangaTranslationPrefetcher translationPrefetcher =
@@ -145,6 +146,7 @@ class ViewerController extends GetxController {
     int pageIndex, {
     String? filePath,
     String? imageUrl,
+    bool forceForeground = false,
   }) async {
     _pageImageSources[pageIndex] = (filePath: filePath, imageUrl: imageUrl);
     if (_isDisposed || !onDeviceTranslation.value) return;
@@ -152,9 +154,19 @@ class ViewerController extends GetxController {
       return;
     }
 
+    // 현재 보고 있는 페이지(또는 양면 보기의 인접 페이지)만 포그라운드로 즉시 번역.
+    // 프리로드/스크롤 대기 중인 화면 밖 페이지의 동시 폭주를 막아 UI 끊김과 타임아웃 방지.
+    final visibleRadius = onTwoPage.value ? 1 : 0;
+    if (!forceForeground && (pageIndex - page.value).abs() > visibleRadius) {
+      return;
+    }
+
     final lang = _effectiveTranslationLang;
     final modelsReady = await PipelineService.instance.hasRequiredModelsFor(lang);
     if (!modelsReady || _isDisposed || !onDeviceTranslation.value) return;
+    if (pageTranslations.containsKey(pageIndex) || _translatingPages.contains(pageIndex)) {
+      return;
+    }
 
     _translatingPages.add(pageIndex);
     try {
@@ -238,13 +250,44 @@ class ViewerController extends GetxController {
         cur,
         filePath: src?.filePath,
         imageUrl: src?.imageUrl,
+        forceForeground: true,
       ),
     );
   }
 
   @override
+  void onInit() {
+    super.onInit();
+    _pageTranslationWorker = ever<int>(page, (currentPage) {
+      if (_isDisposed || !onDeviceTranslation.value) return;
+      final src = _pageImageSources[currentPage];
+      unawaited(
+        translatePageIfEnabled(
+          currentPage,
+          filePath: src?.filePath,
+          imageUrl: src?.imageUrl,
+          forceForeground: true,
+        ),
+      );
+      if (onTwoPage.value && currentPage + 1 < maxPage) {
+        final nextSrc = _pageImageSources[currentPage + 1];
+        unawaited(
+          translatePageIfEnabled(
+            currentPage + 1,
+            filePath: nextSrc?.filePath,
+            imageUrl: nextSrc?.imageUrl,
+            forceForeground: true,
+          ),
+        );
+      }
+    });
+  }
+
+  @override
   void onClose() {
     _isDisposed = true;
+    _pageTranslationWorker?.dispose();
+    _pageTranslationWorker = null;
     translationPrefetcher.clear();
     pageTranslations.clear();
     _translatingPages.clear();

@@ -28,7 +28,7 @@ const MAX_ALLOWED_BATCH_LINES: u32 = 10;
 pub(crate) const DEFAULT_MAX_CHUNK_INPUT_TOKENS: u32 = 350;
 pub(crate) const DEFAULT_REPEAT_PENALTY: f32 = 1.06;
 pub(crate) const DEFAULT_IDLE_UNLOAD_MS: u64 = 60_000;
-const CRASH_GUARD_FILENAME: &str = "llama_crash_guard.json";
+const CRASH_GUARD_FILENAME: &str = "llama_crash_guard_v2.json";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct CrashGuardState {
@@ -1472,6 +1472,8 @@ pub(crate) fn execute_batch_internal(
     runtime.active_inference_count.fetch_add(1, Ordering::AcqRel);
     runtime.touch_activity();
 
+    // 락 대기 시간은 추론 타임아웃에서 제외하여 대기 중 연쇄 TIMEOUT 방지
+    let exec_start = Instant::now();
     let res = execute_batch_locked(
         runtime,
         loader,
@@ -1480,7 +1482,7 @@ pub(crate) fn execute_batch_internal(
         supports_htp,
         supports_vulkan,
         is_prefetch,
-        start,
+        exec_start,
     );
 
     runtime.touch_activity();

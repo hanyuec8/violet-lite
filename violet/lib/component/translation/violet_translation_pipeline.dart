@@ -209,6 +209,7 @@ class PipelineService {
   final LinkedHashMap<String, LabPageReport> _pageCache = LinkedHashMap();
   final Map<String, ({Future<LabPageReport> future, LlamaRequestPriority priority})> _inFlight = {};
   Future<void> _activeForeground = Future.value();
+  Future<void> _foregroundSerialChain = Future.value();
   Future<void> _activePrefetchCpuOp = Future.value();
   int _prefetchEpoch = 0;
   int _activeForegroundCount = 0;
@@ -385,15 +386,19 @@ class PipelineService {
     _prefetchEpoch++;
     if (cacheKey == null) {
       _activeForegroundCount++;
-      final f = _runPipeline(
-        imageBytes: imageBytes,
-        language: language,
-        priority: LlamaRequestPriority.foreground,
-        onProgress: onProgress,
+      final prev = _foregroundSerialChain;
+      final f = prev.then(
+        (_) => _runPipeline(
+          imageBytes: imageBytes,
+          language: language,
+          priority: LlamaRequestPriority.foreground,
+          onProgress: onProgress,
+        ),
       ).whenComplete(() {
         _activeForegroundCount = math.max(0, _activeForegroundCount - 1);
       });
-      _activeForeground = f.then((_) {}, onError: (_) {});
+      _foregroundSerialChain = f.then((_) {}, onError: (_) {});
+      _activeForeground = _foregroundSerialChain;
       return f;
     }
     final fullKey = _makeCacheKey(language, cacheKey);
@@ -407,16 +412,20 @@ class PipelineService {
       _pageCache.remove(fullKey);
     }
     _activeForegroundCount++;
-    final future = _processBytesUncachedDeduped(
-      imageBytes: imageBytes,
-      language: language,
-      fullKey: fullKey,
-      priority: LlamaRequestPriority.foreground,
-      onProgress: onProgress,
+    final prev = _foregroundSerialChain;
+    final future = prev.then(
+      (_) => _processBytesUncachedDeduped(
+        imageBytes: imageBytes,
+        language: language,
+        fullKey: fullKey,
+        priority: LlamaRequestPriority.foreground,
+        onProgress: onProgress,
+      ),
     ).whenComplete(() {
       _activeForegroundCount = math.max(0, _activeForegroundCount - 1);
     });
-    _activeForeground = future.then((_) {}, onError: (_) {});
+    _foregroundSerialChain = future.then((_) {}, onError: (_) {});
+    _activeForeground = _foregroundSerialChain;
     return future;
   }
 
