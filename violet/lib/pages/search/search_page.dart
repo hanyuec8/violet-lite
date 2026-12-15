@@ -99,6 +99,15 @@ class _SearchPageState extends ThemeSwitchableState<SearchPage>
       final query = widget.searchKeyWord ?? '';
       c.latestQuery = (null, query);
       c.mainHybridPage = 1;
+      c.resetLocalDbCursor();
+      final composedQuery = Settings.composeQueryWithDefaultTags(
+        query,
+        applyDefaultTags: widget.searchKeyWord == null,
+      );
+      final effectiveSort = HybridLoader.resolveEffectiveSortMode(
+        composedQuery,
+        c.searchSortMode.value,
+      );
       final hybridList = await HybridLoader.fetchMainHybridArticles(
         query: query,
         page: 1,
@@ -117,8 +126,10 @@ class _SearchPageState extends ThemeSwitchableState<SearchPage>
       for (final item in hybridList) {
         item.result['_hybridPage'] = 1;
       }
+      c.updateLocalDbCursor(hybridList, effectiveSort);
       c.queryResult = hybridList;
       if (c.filterController.isPopulationSort) {
+        await Population.ensureLoaded();
         Population.sortByPopulation(c.queryResult);
       }
       c.searchTotalResultCount.value = hybridList.length;
@@ -237,11 +248,17 @@ class _SearchPageState extends ThemeSwitchableState<SearchPage>
             padding: const EdgeInsets.all(10),
             onPressed: _showSortModeDialog,
             child: Obx(() {
-              final isPop = c.searchSortMode.value != SearchSortMode.latest;
+              final mode = c.searchSortMode.value;
+              final isCustom = mode != SearchSortMode.latest;
+              final icon = mode == SearchSortMode.oldest
+                  ? Icons.history
+                  : isCustom
+                      ? MdiIcons.fire
+                      : MdiIcons.sortClockAscendingOutline;
               return Icon(
-                isPop ? MdiIcons.fire : MdiIcons.sortClockAscendingOutline,
+                icon,
                 size: 21.0,
-                color: isPop ? Settings.majorColor.value : Colors.grey,
+                color: isCustom ? Settings.majorColor.value : Colors.grey,
               );
             }),
           ),
@@ -746,10 +763,16 @@ class _SearchPageState extends ThemeSwitchableState<SearchPage>
         width: 64,
         child: Center(
           child: Obx(() {
-            final isPopular = c.searchSortMode.value != SearchSortMode.latest;
+            final mode = c.searchSortMode.value;
+            final isCustom = mode != SearchSortMode.latest;
+            final icon = mode == SearchSortMode.oldest
+                ? Icons.history
+                : isCustom
+                    ? MdiIcons.fire
+                    : MdiIcons.sortClockAscendingOutline;
             return Icon(
-              isPopular ? MdiIcons.fire : MdiIcons.sortClockAscendingOutline,
-              color: isPopular ? Settings.majorColor.value : Colors.grey,
+              icon,
+              color: isCustom ? Settings.majorColor.value : Colors.grey,
               size: 26,
             );
           }),
@@ -855,6 +878,7 @@ class _SearchPageState extends ThemeSwitchableState<SearchPage>
 
         _searchGeneration++;
         c.searchSortMode.value = mode;
+        await Settings.searchSortMode.setValue(mode);
         c.latestQuery ??= (null, widget.searchKeyWord ?? '');
         reloadForce(isAppend: false);
         c.doSearch();

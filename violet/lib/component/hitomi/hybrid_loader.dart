@@ -3,7 +3,9 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:violet/component/hentai.dart';
 import 'package:violet/component/hitomi/hitomi_nozomi.dart';
@@ -56,6 +58,56 @@ class _LruMap<K, V> {
 /// Violet (E-Hentai / 로컬 DB) + Hitomi (Nozomi Range Request)
 /// 하이브리드 작품 로더
 class HybridLoader {
+  @visibleForTesting
+  static Future<QueryResult> Function(int id)? testIdQueryHitomiFastOverride;
+
+  @visibleForTesting
+  static Future<List<QueryResult>> Function(String ehQuery, int offset)?
+      testEhSearchOverride;
+
+  /// 쿼리의 `order:` 지시어를 반영해 최종 정렬 모드를 해석합니다.
+  static SearchSortMode resolveEffectiveSortMode(
+    String query,
+    SearchSortMode fallbackSortMode,
+  ) {
+    var effective = fallbackSortMode;
+    final orderMatch = RegExp(
+      r'(?:^|[\s\(])order:([a-zA-Z0-9_-]+)',
+      caseSensitive: false,
+    ).firstMatch(query);
+    if (orderMatch != null) {
+      final o = orderMatch.group(1)!.toLowerCase();
+      if (o == 'week' || o == 'popular-week') {
+        effective = SearchSortMode.popularWeek;
+      } else if (o == 'month' || o == 'popular-month') {
+        effective = SearchSortMode.popularMonth;
+      } else if (o == 'year' || o == 'popular-year') {
+        effective = SearchSortMode.popularYear;
+      } else if (o == 'today' || o == 'popular-today') {
+        effective = SearchSortMode.popularToday;
+      } else if (o == 'popular' || o == 'all' || o == 'popular-all') {
+        effective = SearchSortMode.popularAll;
+      } else if (o == 'latest') {
+        effective = SearchSortMode.latest;
+      } else if (o == 'oldest') {
+        effective = SearchSortMode.oldest;
+      }
+    }
+    return effective;
+  }
+
+  /// 쿼리에 `random` / `random:<seed>` 지시어가 포함되어 있는지 확인합니다.
+  static bool isRandomQuery(String query) {
+    final tokens = query
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((x) => x.isNotEmpty);
+    return tokens.any((x) {
+      final norm = x.replaceAll(RegExp(r'[\(\)]'), '').toLowerCase();
+      return norm == 'random' || norm.startsWith('random:');
+    });
+  }
+
   /// 사용자가 설정한 검색 대상 언어 목록 (비어있으면 전체)
   static List<String> getSelectedLanguages() {
     final inc = Settings.includeTags.value.toLowerCase();
@@ -949,20 +1001,31 @@ class HybridLoader {
             reverse: reverse,
           );
         case 'title':
+          List<int> titleIds = const <int>[];
           if (effectiveLang != 'all') {
-            final ids = await HitomiNozomi.searchTitleWordGalleryIds(
+            titleIds = await HitomiNozomi.searchTitleWordGalleryIds(
               val,
               language: effectiveLang,
               reverse: reverse,
             );
-            if (ids.isNotEmpty) return ids;
-            if (explicitLang != null && explicitLang.isNotEmpty) return [];
+            if (titleIds.isEmpty &&
+                explicitLang != null &&
+                explicitLang.isNotEmpty) {
+              return const <int>[];
+            }
           }
-          return await HitomiNozomi.searchTitleWordGalleryIds(
-            val,
-            language: 'all',
-            reverse: reverse,
-          );
+          if (titleIds.isEmpty) {
+            titleIds = await HitomiNozomi.searchTitleWordGalleryIds(
+              val,
+              language: 'all',
+              reverse: reverse,
+            );
+          }
+          if (offset >= titleIds.length || count <= 0) return const <int>[];
+          final titleEnd = (offset + count < titleIds.length)
+              ? offset + count
+              : titleIds.length;
+          return titleIds.sublist(offset, titleEnd);
         case 'tag':
         case 'female':
         case 'male':
@@ -990,8 +1053,7 @@ class HybridLoader {
     }
 
     // 콜론이 없는 일반 단어: 1차 기본 언어 태그 조회 후, 부족하면 전체 태그·작가·시리즈·제목 B-Tree 병렬 조회
-    final mergedIds = <int>{};
-
+    var primaryTagEmpty = true;
     if (effectiveLang != 'all') {
       final tagIds = await HitomiNozomi.fetchTagGalleryIdsByOffset(
         primaryTerm,
@@ -1000,47 +1062,55 @@ class HybridLoader {
         language: effectiveLang,
         reverse: reverse,
       );
-      mergedIds.addAll(tagIds);
+      if (tagIds.isNotEmpty) {
+        primaryTagEmpty = false;
+      }
+      if (tagIds.length >= count) {
+        return tagIds.take(count).toList();
+      }
     }
 
-    if (mergedIds.length < count) {
-      final parallelFutures = <Future<List<int>>>[
-        if (mergedIds.isEmpty && (explicitLang == null || explicitLang.isEmpty))
-          HitomiNozomi.fetchTagGalleryIdsByOffset(
-            primaryTerm,
-            offset,
-            count,
-            language: 'all',
-            reverse: reverse,
-          ),
-        HitomiNozomi.fetchGalleryIdsByOffset(
-          HitomiNozomi.getArtistIndexUrl(
-            primaryTerm,
-            effectiveLang != 'all' ? effectiveLang : 'all',
-          ),
-          offset,
-          count,
-          reverse: reverse,
-        ),
-        HitomiNozomi.fetchGalleryIdsByOffset(
-          HitomiNozomi.getSeriesIndexUrl(
-            primaryTerm,
-            effectiveLang != 'all' ? effectiveLang : 'all',
-          ),
-          offset,
-          count,
-          reverse: reverse,
-        ),
-        HitomiNozomi.searchTitleWordGalleryIds(
+    final mergedIds = <int>{};
+    final fetchLimit = offset + count;
+    final langForArtistSeries = effectiveLang != 'all' ? effectiveLang : 'all';
+    final parallelFutures = <Future<List<int>>>[
+      if (effectiveLang != 'all' && !primaryTagEmpty)
+        HitomiNozomi.fetchTagGalleryIdsByOffset(
           primaryTerm,
+          0,
+          fetchLimit,
           language: effectiveLang,
           reverse: reverse,
         ),
-      ];
-      final parallelResults = await Future.wait(parallelFutures);
-      for (final list in parallelResults) {
-        mergedIds.addAll(list);
-      }
+      if (primaryTagEmpty && (explicitLang == null || explicitLang.isEmpty))
+        HitomiNozomi.fetchTagGalleryIdsByOffset(
+          primaryTerm,
+          0,
+          fetchLimit,
+          language: 'all',
+          reverse: reverse,
+        ),
+      HitomiNozomi.fetchGalleryIdsByOffset(
+        HitomiNozomi.getArtistIndexUrl(primaryTerm, langForArtistSeries),
+        0,
+        fetchLimit,
+        reverse: reverse,
+      ),
+      HitomiNozomi.fetchGalleryIdsByOffset(
+        HitomiNozomi.getSeriesIndexUrl(primaryTerm, langForArtistSeries),
+        0,
+        fetchLimit,
+        reverse: reverse,
+      ),
+      HitomiNozomi.searchTitleWordGalleryIds(
+        primaryTerm,
+        language: effectiveLang,
+        reverse: reverse,
+      ),
+    ];
+    final parallelResults = await Future.wait(parallelFutures);
+    for (final list in parallelResults) {
+      mergedIds.addAll(list);
     }
 
     if (mergedIds.isEmpty) return const <int>[];
@@ -1514,6 +1584,9 @@ class HybridLoader {
   /// galleryinfo.js 2차 요청 없이 galleryblock HTML 1회 요청만으로
   /// 검색 목록에 필요한 핵심 메타데이터를 초고속 수집하는 경량 로더
   static Future<QueryResult> _idQueryHitomiFast(int id) async {
+    if (testIdQueryHitomiFastOverride != null) {
+      return await testIdQueryHitomiFastOverride!(id);
+    }
     final cached = _sessionMetadataCache[id];
     if (cached != null && !_isIncompleteMetadata(cached)) {
       return QueryResult(result: Map<String, dynamic>.from(cached.result));
@@ -1590,6 +1663,7 @@ class HybridLoader {
     int pageSize = 50,
     SearchSortMode sortMode = SearchSortMode.latest,
     bool applyDefaultTags = true,
+    int? expungedCursorId,
   }) async {
     final rawUserQuery = query.trim();
 
@@ -1666,26 +1740,7 @@ class HybridLoader {
     String targetLang = selectedLangs.length == 1 ? selectedLangs.first : 'all';
 
     // 1) 정렬 조건(order:) 추출
-    SearchSortMode effectiveSortMode = sortMode;
-    final orderMatch = RegExp(r'(?:^|[\s\(])order:([a-zA-Z0-9_-]+)', caseSensitive: false).firstMatch(cleanQuery);
-    if (orderMatch != null) {
-      final o = orderMatch.group(1)!.toLowerCase();
-      if (o == 'week' || o == 'popular-week') {
-        effectiveSortMode = SearchSortMode.popularWeek;
-      } else if (o == 'month' || o == 'popular-month') {
-        effectiveSortMode = SearchSortMode.popularMonth;
-      } else if (o == 'year' || o == 'popular-year') {
-        effectiveSortMode = SearchSortMode.popularYear;
-      } else if (o == 'today' || o == 'popular-today') {
-        effectiveSortMode = SearchSortMode.popularToday;
-      } else if (o == 'popular' || o == 'all' || o == 'popular-all') {
-        effectiveSortMode = SearchSortMode.popularAll;
-      } else if (o == 'latest') {
-        effectiveSortMode = SearchSortMode.latest;
-      } else if (o == 'oldest') {
-        effectiveSortMode = SearchSortMode.oldest;
-      }
-    }
+    final effectiveSortMode = resolveEffectiveSortMode(cleanQuery, sortMode);
     final isPopularSort =
         effectiveSortMode != SearchSortMode.latest &&
         effectiveSortMode != SearchSortMode.oldest;
@@ -1839,6 +1894,7 @@ class HybridLoader {
     }
 
     // 1) Hitomi: fetchGalleryIdsForQuery 사용 (random 태그 제외한 pureQuery 사용)
+    var hitomiRawIdCount = 0;
     final hitomiFuture = Future<List<QueryResult>>(() async {
       try {
         List<int> ids = [];
@@ -1879,6 +1935,7 @@ class HybridLoader {
             reverse: effectiveSortMode == SearchSortMode.oldest,
           );
         }
+        hitomiRawIdCount = ids.length;
         if (ids.isEmpty) return [];
 
         // 불필요한 네트워크 호출 방지를 위해 쿼리/설정에서 제외된 품번 ID 사전 제거
@@ -1928,15 +1985,26 @@ class HybridLoader {
     );
 
     // 2) E-Hentai 검색 (random 태그 제외한 pureQuery 사용, OR 분기 지원)
+    // 업로드 역순(oldest)에서는 E-Hentai가 최신순(2026 등)만 반환하므로 제외하여 번호 역전을 방지합니다.
     var ehSucceeded = false;
     final violetFuture = Future<List<QueryResult>>(() async {
-      if (isPopularSort && pureQueryWithoutLang.isEmpty) return [];
+      if ((isPopularSort && pureQueryWithoutLang.isEmpty) ||
+          effectiveSortMode == SearchSortMode.oldest) {
+        return [];
+      }
+      Future<List<QueryResult>> runEhSearch(String q, int off) {
+        if (testEhSearchOverride != null) {
+          return testEhSearchOverride!(q, off);
+        }
+        return HentaiManager.searchEHentai(q, off);
+      }
+
       try {
         final ehQueries = buildEHentaiQueries(pureQuery, targetLang);
         if (ehQueries.length > 1) {
           final branchOffset = (page - 1) * 25;
           final branchResults = await Future.wait(
-            ehQueries.map((q) => HentaiManager.searchEHentai(q, branchOffset)),
+            ehQueries.map((q) => runEhSearch(q, branchOffset)),
           );
           ehSucceeded = true;
           final mergedList = <QueryResult>[];
@@ -1955,7 +2023,7 @@ class HybridLoader {
         final ehQuery = ehQueries.first;
         if (pageSize <= 25) {
           final offset = (page - 1) * pageSize;
-          final list = await HentaiManager.searchEHentai(ehQuery, offset);
+          final list = await runEhSearch(ehQuery, offset);
           ehSucceeded = true;
           for (final qr in list) {
             qr.result['source'] = 'ehentai';
@@ -1966,7 +2034,7 @@ class HybridLoader {
           final baseOffset = (page - 1) * pageSize;
           final futures = List.generate(
             pagesToFetch,
-            (i) => HentaiManager.searchEHentai(ehQuery, baseOffset + i * 25),
+            (i) => runEhSearch(ehQuery, baseOffset + i * 25),
           );
           final pagesResults = await Future.wait(futures);
           ehSucceeded = true;
@@ -1988,8 +2056,16 @@ class HybridLoader {
       onTimeout: () => <QueryResult>[],
     );
 
-    // 3) 로컬 DB + Expunged DB: HitomiColumnModel 검색 (Triple Hybrid, random 지원)
-    final localDbFuture = Future<List<QueryResult>>(() async {
+    final netResponses = await Future.wait([hitomiFuture, violetFuture])
+        .timeout(
+          const Duration(seconds: 14),
+          onTimeout: () => [<QueryResult>[], <QueryResult>[]],
+        );
+    final hitomiList = netResponses[0];
+    final violetList = netResponses[1];
+
+    // 3) 로컬 DB + Expunged DB: HitomiColumnModel 검색 (Triple Hybrid, random 및 ID 윈도우 경계 지원)
+    final localDbList = await Future<List<QueryResult>>(() async {
       if (isPopularSort && pureQueryWithoutLang.isEmpty) return [];
       try {
         final db = await DataBaseManager.getInstance();
@@ -1999,7 +2075,6 @@ class HybridLoader {
 
         if (!hasMainDb && !hasExpungedDb) return [];
 
-        String sqlQuery;
         final offset = (page - 1) * pageSize;
         final orderBy = isRandom
             ? 'ORDER BY Id * $randomSeed - ROUND(Id * $randomSeed - 0.5, 0) DESC'
@@ -2007,16 +2082,92 @@ class HybridLoader {
                 ? 'ORDER BY Id ASC'
                 : 'ORDER BY Id DESC');
 
+        String baseSelect;
         if (pureQuery.isEmpty) {
           if (targetLang != 'all') {
-            sqlQuery = 'SELECT * FROM HitomiColumnModel WHERE Language=\'$targetLang\' $orderBy LIMIT $pageSize OFFSET $offset';
+            baseSelect =
+                "SELECT * FROM HitomiColumnModel WHERE Language='$targetLang'";
           } else {
-            sqlQuery = 'SELECT * FROM HitomiColumnModel $orderBy LIMIT $pageSize OFFSET $offset';
+            baseSelect = 'SELECT * FROM HitomiColumnModel';
           }
         } else {
-          final translated = translate2query(pureQuery, filter: false);
-          sqlQuery = '$translated $orderBy LIMIT $pageSize OFFSET $offset';
+          baseSelect = translate2query(pureQuery, filter: false);
         }
+
+        final idConds = <String>[];
+        var useOffset = false;
+        var limitClause = 'LIMIT $pageSize';
+
+        if (!isRandom && !isPopularSort) {
+          final hitomiIds =
+              hitomiList.map((e) => e.id()).where((id) => id > 0).toList();
+          if (effectiveSortMode == SearchSortMode.oldest) {
+            if (hitomiIds.isEmpty) {
+              if (expungedCursorId != null) {
+                idConds.add('Id > $expungedCursorId');
+              } else {
+                useOffset = true;
+              }
+            } else if (hitomiRawIdCount < pageSize) {
+              final hitomiMin = hitomiIds.reduce(math.min);
+              if (expungedCursorId != null) {
+                idConds.add('Id > $expungedCursorId');
+              } else if (page > 1) {
+                idConds.add('Id >= $hitomiMin');
+              }
+            } else {
+              final hitomiMin = hitomiIds.reduce(math.min);
+              final hitomiMax = hitomiIds.reduce(math.max);
+              idConds.add('Id <= $hitomiMax');
+              if (expungedCursorId != null) {
+                idConds.add('Id > $expungedCursorId');
+              } else if (page > 1) {
+                idConds.add('Id >= $hitomiMin');
+              }
+              limitClause = 'LIMIT 500';
+            }
+          } else {
+            if (hitomiIds.isEmpty) {
+              if (expungedCursorId != null) {
+                idConds.add('Id < $expungedCursorId');
+              } else {
+                useOffset = true;
+              }
+            } else if (hitomiRawIdCount < pageSize) {
+              final hitomiMax = hitomiIds.reduce(math.max);
+              if (expungedCursorId != null) {
+                idConds.add('Id < $expungedCursorId');
+              } else if (page > 1) {
+                idConds.add('Id <= $hitomiMax');
+              }
+            } else {
+              final hitomiMin = hitomiIds.reduce(math.min);
+              final hitomiMax = hitomiIds.reduce(math.max);
+              idConds.add('Id >= $hitomiMin');
+              if (expungedCursorId != null) {
+                idConds.add('Id < $expungedCursorId');
+              } else if (page > 1) {
+                idConds.add('Id <= $hitomiMax');
+              }
+              limitClause = 'LIMIT 500';
+            }
+          }
+        } else {
+          useOffset = true;
+        }
+
+        var filteredSelect = baseSelect;
+        if (idConds.isNotEmpty) {
+          final joined = idConds.join(' AND ');
+          if (RegExp(r'\bWHERE\b', caseSensitive: false).hasMatch(baseSelect)) {
+            filteredSelect = '$baseSelect AND ($joined)';
+          } else {
+            filteredSelect = '$baseSelect WHERE $joined';
+          }
+        }
+        final sqlQuery = useOffset
+            ? '$filteredSelect $orderBy $limitClause OFFSET $offset'
+            : '$filteredSelect $orderBy $limitClause';
 
         final combinedResults = <QueryResult>[];
         if (hasMainDb) {
@@ -2052,15 +2203,6 @@ class HybridLoader {
       const Duration(seconds: 3),
       onTimeout: () => <QueryResult>[],
     );
-
-    final responses = await Future.wait([hitomiFuture, violetFuture, localDbFuture])
-        .timeout(
-          const Duration(seconds: 14),
-          onTimeout: () => [<QueryResult>[], <QueryResult>[], <QueryResult>[]],
-        );
-    final hitomiList = responses[0];
-    final violetList = responses[1];
-    final localDbList = responses[2];
 
     final merged = <QueryResult>[];
     final seenIds = <int>{};

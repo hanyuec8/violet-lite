@@ -10,6 +10,8 @@ import 'package:path/path.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:violet/platform/android_external_storage_directory.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:violet/component/hitomi/hitomi_nozomi.dart';
+import 'package:violet/component/hitomi/message_corpus_manager.dart';
 import 'package:violet/database/query.dart';
 import 'package:violet/platform/misc.dart';
 import 'package:violet/settings/device_type.dart';
@@ -51,6 +53,20 @@ class Settings {
     DownloadResultType.detail,
   );
   static final downloadAlignType = SettingItem<int>('downloadAlignType', 0);
+  static final searchSortMode = EnumSettingItem<SearchSortMode>(
+    'searchSortMode',
+    SearchSortMode.values,
+    SearchSortMode.latest,
+  );
+  static final dialogueSortMode = EnumSettingItem<DialogueSortMode>(
+    'dialogueSortMode',
+    DialogueSortMode.values,
+    DialogueSortMode.relevance,
+  );
+  static final artistCollectionSortMode = SettingItem<int>(
+    'artistCollectionSortMode',
+    0,
+  );
   static final themeBlack = SettingItem<bool>('themeBlack', false);
   static final useSystemTheme = SettingItem<bool>('useSystemTheme', true);
   static final useTabletMode = SettingItem<bool>('usetabletmode', false);
@@ -960,12 +976,25 @@ class EnumSettingItem<T extends Enum> {
   T get value => _value ?? defaultValue;
   Future<void> setValue(T v) async {
     _value = v;
-    await Settings.prefs.setInt(key, values.indexOf(v));
+    try {
+      await Settings.prefs.setInt(key, values.indexOf(v));
+    } catch (_) {
+      if (!Platform.environment.containsKey('FLUTTER_TEST')) rethrow;
+    }
   }
 
   void load() {
-    int index = Settings.prefs.getInt(key) ?? values.indexOf(defaultValue);
-    _value = values[index];
+    try {
+      final raw = Settings.prefs.getInt(key);
+      if (raw != null && raw >= 0 && raw < values.length) {
+        _value = values[raw];
+      } else {
+        _value = defaultValue;
+      }
+    } catch (_) {
+      if (!Platform.environment.containsKey('FLUTTER_TEST')) rethrow;
+      _value = defaultValue;
+    }
   }
 }
 

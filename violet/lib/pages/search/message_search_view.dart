@@ -50,7 +50,7 @@ class _MessageSearchViewState extends State<MessageSearchView> {
   int _suppressInputFocusCount = 0;
 
   DialogueSearchMode _mode = DialogueSearchMode.contains;
-  DialogueSortMode _sortMode = DialogueSortMode.relevance;
+  DialogueSortMode _sortMode = Settings.dialogueSortMode.value;
   late DialogueViewMode _viewMode;
   bool _searching = false;
   rust_msg.MobileSearchProgress? _progress;
@@ -1182,6 +1182,7 @@ class _MessageSearchViewState extends State<MessageSearchView> {
                     onSelected: (_) {
                       if (_sortMode == entry.$1) return;
                       setState(() => _sortMode = entry.$1);
+                      unawaited(Settings.dialogueSortMode.setValue(entry.$1));
                       if (_dialogueController.text.trim().isNotEmpty) {
                         _runSearch(resetTake: false, sortSwitchOnly: true);
                       }

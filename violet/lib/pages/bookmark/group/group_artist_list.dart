@@ -50,8 +50,9 @@ class _GroupArtistListState extends State<GroupArtistList>
   String _searchQuery = '';
   final TextEditingController _searchController = TextEditingController();
 
-  int _filterLevel = 0; // 0: 북마크순, 1: 최신품번순, 2: 신작있는작가우선순
+  int _filterLevel = Settings.artistCollectionSortMode.value.clamp(0, 2); // 0: 북마크순, 1: 최신품번순, 2: 신작있는작가우선순
   bool _progressingFilter = false;
+  bool _initialSortLoaded = false;
 
   @override
   void initState() {
@@ -74,8 +75,15 @@ class _GroupArtistListState extends State<GroupArtistList>
   }
 
   Future<List<BookmarkArtist>> _bookmark() async {
-    if (_filterLevel == 0 && artists.isEmpty) {
+    if (!_initialSortLoaded) {
+      _initialSortLoaded = true;
       await refresh();
+      if (_filterLevel == 1) {
+        await _sortByLatest();
+      } else if (_filterLevel == 2) {
+        await _loadBookmarkedArticleIds();
+        await _sortByNewReleases();
+      }
     }
     return _filteredArtists;
   }
@@ -423,27 +431,7 @@ class _GroupArtistListState extends State<GroupArtistList>
           elevation: !Settings.themeFlat.value ? 100 : 0,
           clipBehavior: Clip.antiAliasWithSaveLayer,
           child: InkWell(
-            onTap: _progressingFilter
-                ? null
-                : () async {
-                    setState(() {
-                      _progressingFilter = true;
-                    });
-                    final nextLevel = (_filterLevel + 1) % 3;
-                    if (nextLevel == 0) {
-                      await refresh();
-                    } else if (nextLevel == 1) {
-                      await _sortByLatest();
-                    } else if (nextLevel == 2) {
-                      await _sortByNewReleases();
-                    }
-                    if (mounted) {
-                      setState(() {
-                        _progressingFilter = false;
-                        _filterLevel = nextLevel;
-                      });
-                    }
-                  },
+            onTap: _progressingFilter ? null : _showSortModeDialog,
             child: SizedBox(
               height: 48,
               width: 48,
@@ -466,8 +454,8 @@ class _GroupArtistListState extends State<GroupArtistList>
                             MdiIcons.sortClockDescendingOutline,
                             Icons.auto_awesome,
                           ][_filterLevel],
-                          color: _filterLevel == 2
-                              ? Colors.redAccent
+                          color: _filterLevel != 0
+                              ? Settings.majorColor.value
                               : Colors.grey,
                         ),
                 ],
@@ -476,6 +464,103 @@ class _GroupArtistListState extends State<GroupArtistList>
           ),
         ),
       ),
+    );
+  }
+
+  void _showSortModeDialog() {
+    showDialog(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: Row(
+            children: [
+              Icon(MdiIcons.sortVariant, color: Settings.majorColor.value),
+              const SizedBox(width: 8),
+              const Text('정렬 방식'),
+            ],
+          ),
+          contentPadding: const EdgeInsets.symmetric(vertical: 12),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _buildArtistSortItem(
+                dialogContext: dialogContext,
+                level: 0,
+                icon: MdiIcons.formatListText,
+                title: '북마크순',
+                subtitle: '북마크에 추가한 순서대로 정렬',
+              ),
+              _buildArtistSortItem(
+                dialogContext: dialogContext,
+                level: 1,
+                icon: MdiIcons.sortClockDescendingOutline,
+                title: '최신순',
+                subtitle: '가장 최근 작품이 업로드된 순서대로 정렬',
+              ),
+              _buildArtistSortItem(
+                dialogContext: dialogContext,
+                level: 2,
+                icon: Icons.auto_awesome,
+                title: '신작 우선',
+                subtitle: '신작이 있는 작가를 상단에 우선 표시',
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildArtistSortItem({
+    required BuildContext dialogContext,
+    required int level,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+  }) {
+    final isSelected = _filterLevel == level;
+    return ListTile(
+      leading: Icon(
+        icon,
+        color: isSelected ? Settings.majorColor.value : Colors.grey,
+      ),
+      title: Text(
+        title,
+        style: TextStyle(
+          fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+          color: isSelected ? Settings.majorColor.value : null,
+        ),
+      ),
+      subtitle: Text(
+        subtitle,
+        style: const TextStyle(fontSize: 12),
+      ),
+      trailing: isSelected
+          ? Icon(Icons.check, color: Settings.majorColor.value)
+          : null,
+      onTap: () async {
+        Navigator.pop(dialogContext);
+        if (_filterLevel == level || _progressingFilter) return;
+
+        setState(() {
+          _progressingFilter = true;
+        });
+        await Settings.artistCollectionSortMode.setValue(level);
+        if (level == 0) {
+          await refresh();
+        } else if (level == 1) {
+          await _sortByLatest();
+        } else if (level == 2) {
+          await _loadBookmarkedArticleIds();
+          await _sortByNewReleases();
+        }
+        if (mounted) {
+          setState(() {
+            _progressingFilter = false;
+            _filterLevel = level;
+          });
+        }
+      },
     );
   }
 

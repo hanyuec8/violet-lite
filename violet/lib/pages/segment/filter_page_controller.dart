@@ -4,6 +4,7 @@
 import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:violet/component/hitomi/population.dart';
 import 'package:violet/component/local_article_filter.dart';
 import 'package:violet/database/query.dart';
 import 'package:violet/settings/settings.dart';
@@ -293,6 +294,10 @@ class FilterController {
         maxPages: maxPages,
         restoreTypos: Settings.enableHangulTypoRestore.value,
       );
+    }
+
+    if (isPopulationSort) {
+      Population.sortByPopulation(result);
     }
 
     return result;

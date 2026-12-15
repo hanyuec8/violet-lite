@@ -477,7 +477,9 @@ class _GroupArticleListPageState extends State<GroupArticleListPage> {
   }
 
   Widget _filter() {
-    final hasFilter = _filterController.hasAnyActiveFilter;
+    final hasFilter =
+        _filterController.hasAnyActiveFilter ||
+        _filterController.isPopulationSort;
     final activeCount = _filterController.activeFilterCount;
     final canDialogueSearch = MessageCorpusManager.instance.isReady;
 

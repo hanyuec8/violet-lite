@@ -447,28 +447,38 @@ class HitomiNozomi {
       );
     }
 
-    final femaleIds = await fetchGalleryIdsByOffset(
+    final candidateUrls = [
       getTagIndexUrl('female:$raw', language),
-      offsetIndex,
-      count,
-      reverse: reverse,
-    );
-    if (femaleIds.isNotEmpty) return femaleIds;
-
-    final maleIds = await fetchGalleryIdsByOffset(
       getTagIndexUrl('male:$raw', language),
-      offsetIndex,
-      count,
-      reverse: reverse,
-    );
-    if (maleIds.isNotEmpty) return maleIds;
-
-    return await fetchGalleryIdsByOffset(
       getTagIndexUrl(raw, language),
-      offsetIndex,
-      count,
-      reverse: reverse,
-    );
+    ];
+    bool anyKnown = false;
+    for (final url in candidateUrls) {
+      final total = await getTotalCount(url);
+      if (total != null) {
+        anyKnown = true;
+        if (total > 0) {
+          return await fetchGalleryIdsByOffset(
+            url,
+            offsetIndex,
+            count,
+            reverse: reverse,
+          );
+        }
+      }
+    }
+    if (anyKnown) return [];
+
+    for (final url in candidateUrls) {
+      final ids = await fetchGalleryIdsByOffset(
+        url,
+        offsetIndex,
+        count,
+        reverse: reverse,
+      );
+      if (ids.isNotEmpty) return ids;
+    }
+    return [];
   }
 
   /// 태그의 실제 유효한 Nozomi URL을 탐색하여 반환합니다 (female -> male -> 일반 순).

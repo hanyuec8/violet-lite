@@ -2,6 +2,7 @@
 // Copyright (C) 2020-2024. violet-team. Licensed under the Apache-2.0 License.
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flare_flutter/flare_cache.dart';
 import 'package:flare_flutter/flare_controls.dart';
@@ -43,7 +44,48 @@ class SearchPageController extends GetxController {
 
   static const int defaultPageSize = 50;
 
-  final Rx<SearchSortMode> searchSortMode = SearchSortMode.latest.obs;
+  final Rx<SearchSortMode> searchSortMode = Settings.searchSortMode.value.obs;
+  int? _localDbCursorId;
+
+  void resetLocalDbCursor() {
+    _localDbCursorId = null;
+  }
+
+  void updateLocalDbCursor(
+    List<QueryResult> batch,
+    SearchSortMode effectiveSortMode,
+  ) {
+    if (batch.isEmpty) return;
+    if (effectiveSortMode == SearchSortMode.oldest) {
+      final expunged =
+          batch.where((e) => e.result['is_expunged'] == true).toList();
+      if (expunged.length >= 500) {
+        final maxExp = expunged.map((e) => e.id()).reduce(math.max);
+        _localDbCursorId = _localDbCursorId == null
+            ? maxExp
+            : math.max(_localDbCursorId!, maxExp);
+      } else {
+        final maxBatch = batch.map((e) => e.id()).reduce(math.max);
+        _localDbCursorId = _localDbCursorId == null
+            ? maxBatch
+            : math.max(_localDbCursorId!, maxBatch);
+      }
+    } else if (effectiveSortMode == SearchSortMode.latest) {
+      final expunged =
+          batch.where((e) => e.result['is_expunged'] == true).toList();
+      if (expunged.length >= 500) {
+        final minExp = expunged.map((e) => e.id()).reduce(math.min);
+        _localDbCursorId = _localDbCursorId == null
+            ? minExp
+            : math.min(_localDbCursorId!, minExp);
+      } else {
+        final minBatch = batch.map((e) => e.id()).reduce(math.min);
+        _localDbCursorId = _localDbCursorId == null
+            ? minBatch
+            : math.min(_localDbCursorId!, minBatch);
+      }
+    }
+  }
 
   var isExtended = false.obs;
   var searchPageNum = 0.obs;
@@ -133,6 +175,7 @@ class SearchPageController extends GetxController {
   bool get canRecordLastViewedArticle {
     if (!isMainSearch ||
         !isHitomiFilterUsed.value ||
+        searchSortMode.value != SearchSortMode.latest ||
         !isCurrentSearchKorean() ||
         Settings.normalizedDefaultTags.isNotEmpty) {
       return false;
@@ -373,12 +416,22 @@ class SearchPageController extends GetxController {
       while (attempts < maxAttempts) {
         attempts++;
         final fetchedPage = mainHybridPage;
+        final composedQuery = Settings.composeQueryWithDefaultTags(
+          query,
+          applyDefaultTags: isMainSearch,
+        );
+        final effectiveSort = HybridLoader.resolveEffectiveSortMode(
+          composedQuery,
+          searchSortMode.value,
+        );
+        final isRandom = HybridLoader.isRandomQuery(composedQuery);
         final hybridList = await HybridLoader.fetchMainHybridArticles(
           query: query,
           page: fetchedPage,
           pageSize: defaultPageSize,
           sortMode: searchSortMode.value,
           applyDefaultTags: isMainSearch,
+          expungedCursorId: _localDbCursorId,
         );
         mainHybridPage++;
 
@@ -396,12 +449,14 @@ class SearchPageController extends GetxController {
         for (final item in hybridList) {
           item.result['_hybridPage'] = fetchedPage;
         }
+        updateLocalDbCursor(hybridList, effectiveSort);
 
         // 중복 방지 (기존 queryResult에 이미 존재하는 ID는 제외)
         final existingIds = queryResult.map((e) => e.id()).toSet();
         final newUnique = hybridList.where((e) => !existingIds.contains(e.id())).toList();
         if (newUnique.isEmpty) continue;
 
+        final prevLastId = queryResult.isNotEmpty ? queryResult.last.id() : null;
         queryResult.addAll(newUnique);
 
         // Hitomi 단독작 선별 및 hitomiFilterResult에 누적
@@ -413,6 +468,22 @@ class SearchPageController extends GetxController {
           hitomiFilterResult.addAll(uniqueHitomiOnly);
         }
 
+        if (!filterController.isPopulationSort && !isRandom && prevLastId != null) {
+          if (effectiveSort == SearchSortMode.oldest &&
+              newUnique.any((e) => e.id() < prevLastId)) {
+            queryResult.sort((a, b) => a.id().compareTo(b.id()));
+            if (isHitomiFilterUsed.value && hitomiFilterResult.length > 1) {
+              hitomiFilterResult.sort((a, b) => a.id().compareTo(b.id()));
+            }
+          } else if (effectiveSort == SearchSortMode.latest &&
+              newUnique.any((e) => e.id() > prevLastId)) {
+            queryResult.sort((a, b) => b.id().compareTo(a.id()));
+            if (isHitomiFilterUsed.value && hitomiFilterResult.length > 1) {
+              hitomiFilterResult.sort((a, b) => b.id().compareTo(a.id()));
+            }
+          }
+        }
+
         // 일반 모드이거나, Hitomi 단독 필터 모드에서 목표 수량(12개 이상)에 도달했으면 루프 종료
         if (!isHitomiFilterUsed.value || hitomiFilterResult.length >= targetCount) {
           break;
@@ -420,6 +491,7 @@ class SearchPageController extends GetxController {
       }
 
       if (filterController.isPopulationSort) {
+        await Population.ensureLoaded();
         Population.sortByPopulation(queryResult);
         if (isHitomiFilterUsed.value) {
           Population.sortByPopulation(hitomiFilterResult);
@@ -459,6 +531,7 @@ class SearchPageController extends GetxController {
   doSearch([int targetPosition = 0, int? startHybridPage]) async {
     _queryEnd = false;
     _scrollInProgress = false;
+    resetLocalDbCursor();
     itemKeys.clear();
     queryResult = [];
     hitomiFilterResult = [];

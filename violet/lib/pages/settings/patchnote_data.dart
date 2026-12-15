@@ -21,6 +21,20 @@ class PatchModel {
 
 final patches = [
   PatchModel(
+    dateTime: DateTime(2026, 12, 15),
+    version: '2.2.14 Patch',
+    contents: [
+      'Search & Navigation: fixed oldest-first sort pagination and date inversion, and added sort mode persistence across search, dialogue search, and artist collection',
+      'UI & UX: improved artist collection sort selection with a unified dialog',
+      'Viewer: fixed vertical viewer jumping back to the previous page after seeking via the page slider',
+    ],
+    contentsKorean: [
+      '검색 및 탐색: 업로드 역순 정렬 페이지네이션·날짜 역전 현상 수정 및 검색·대사·아티스트 컬렉션 정렬 상태 기억 지원',
+      'UI 및 UX: 아티스트 컬렉션 정렬 선택을 다이얼로그 방식으로 개선',
+      '뷰어: 세로 스크롤 뷰어에서 페이지 바로 이동 후 이전 페이지로 되돌아가던 현상 수정',
+    ],
+  ),
+  PatchModel(
     dateTime: DateTime(2026, 12, 11),
     version: '2.2.13 Patch',
     contents: [

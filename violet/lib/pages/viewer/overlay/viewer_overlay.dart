@@ -559,35 +559,39 @@ class _ViewerOverlayState extends State<ViewerOverlay> {
                   ? c.page.value.toDouble() + 1
                   : c.maxPage.toDouble()
             : 1,
-        max: c.maxPage.toDouble(),
+        max: c.maxPage > 1 ? c.maxPage.toDouble() : 1,
         min: 1,
         label: '${c.page.value + 1}',
-        divisions: c.maxPage,
+        divisions: c.maxPage > 1 ? c.maxPage - 1 : null,
         inactiveColor: Settings.majorColor.value.withOpacity(0.7),
         activeColor: Settings.majorColor.value,
         onChangeStart: (value) {
           c.sliderOnChange = true;
         },
         onChangeEnd: (value) {
-          Future.delayed(const Duration(milliseconds: 300)).then((value) {
+          final maxIdx = c.maxPage > 0 ? c.maxPage - 1 : 0;
+          final targetPage = (value.round() - 1).clamp(0, maxIdx);
+          if (c.provider.useFileSystem) {
+            c.jump(targetPage);
+          }
+          Future.delayed(const Duration(milliseconds: 300)).then((_) {
             c.sliderOnChange = false;
           });
-          if (c.provider.useFileSystem) {
-            c.jump(value.toInt() - 1);
-          }
         },
         onChanged: (value) {
-          c.page.value = value.toInt() - 1;
+          final maxIdx = c.maxPage > 0 ? c.maxPage - 1 : 0;
+          final targetPage = (value.round() - 1).clamp(0, maxIdx);
+          c.page.value = targetPage;
 
           if (!c.provider.useFileSystem) {
             if (!Settings.isHorizontal.value) {
               c.verticalItemScrollController.jumpTo(
-                index: value.toInt() - 1,
+                index: targetPage,
                 alignment: 0.12,
               );
             } else {
               c.horizontalPageController.jumpToPage(
-                c.onTwoPage.value ? value.toInt() ~/ 2 : value.toInt() - 1,
+                c.onTwoPage.value ? (targetPage + 1) ~/ 2 : targetPage,
               );
             }
           }

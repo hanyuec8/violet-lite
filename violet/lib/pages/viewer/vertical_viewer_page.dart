@@ -66,6 +66,9 @@ class _VerticalViewerPageState extends State<VerticalViewerPage>
 
     _itemPositionsListener.itemPositions.addListener(() {
       if (!c.onSession.value) return;
+
+      _getLatestHeight();
+
       if (c.sliderOnChange) return;
 
       var v = _itemPositionsListener.itemPositions.value.toList();
@@ -80,8 +83,6 @@ class _VerticalViewerPageState extends State<VerticalViewerPage>
           break;
         }
       }
-
-      _getLatestHeight();
 
       if (selected != null && c.page.value != selected) {
         c.page.value = selected;
@@ -250,6 +251,10 @@ class _VerticalViewerPageState extends State<VerticalViewerPage>
 
   _patchHeightForDynamicLoadedImage() {
     if (c.sliderOnChange) return;
+    if ((_latestIndex - c.page.value).abs() > 2) {
+      _getLatestHeight();
+      if ((_latestIndex - c.page.value).abs() > 2) return;
+    }
     c.verticalItemScrollController.scrollTo(
       index: _latestIndex,
       duration: const Duration(microseconds: 1),
