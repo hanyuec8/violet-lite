@@ -331,24 +331,22 @@ class LlamaCatalogSpec {
     defaultQuantType: 'Q4_0',
     estimatedSizeBytes: 953261792,
     defaultManifestUrl:
-        'https://github.com/hanyuec8/translation-lab/releases/download/models-v1/tier1_model_manifest.json',
-    fallbackManifestUrl:
         'https://huggingface.co/hanyuec8/violet-translate-model/resolve/main/tier1/model_manifest.json',
+    fallbackManifestUrl: null,
   );
 
   static const LlamaCatalogSpec tier2 = LlamaCatalogSpec(
     tier: LlamaTier.tier2,
     dirName: 'qwen3_06b_gguf_v1',
-    title: '티어 2: Qwen3-0.47B 32K SFT GGUF',
+    title: '티어 2: Qwen3-0.47B 32K GGUF',
     subtitle: '약 264 MB (Q4_0 · 32K 어휘 축소) · 전 기기 CPU/Vulkan/NPU 호환 초경량 문맥 번역',
-    archProfile: 'qwen3_no_think',
+    archProfile: 'qwen3_compact',
     defaultGgufFilename: 'qwen3-0.47b-jako-32k-q4_0.gguf',
     defaultQuantType: 'Q4_0',
-    estimatedSizeBytes: 276695968,
+    estimatedSizeBytes: 276701856,
     defaultManifestUrl:
-        'https://github.com/hanyuec8/translation-lab/releases/download/models-v1/tier2_model_manifest.json',
-    fallbackManifestUrl:
         'https://huggingface.co/hanyuec8/violet-translate-model/resolve/main/tier2/model_manifest.json',
+    fallbackManifestUrl: null,
   );
 
   static const List<LlamaCatalogSpec> all = [tier1, tier2];
@@ -1142,15 +1140,6 @@ class LlamaJaKoEngine {
     final base = await _getBaseDir();
     final spec = LlamaCatalogSpec.forTier(tier);
     final dir = Directory('${base.path}/${spec.dirName}');
-    if (Platform.isAndroid &&
-        !await File('${dir.path}/${spec.defaultGgufFilename}').exists()) {
-      final extDir = Directory(
-        '/storage/emulated/0/Android/data/work.nextline.translation_lab_v2/files/${spec.dirName}',
-      );
-      if (await extDir.exists()) {
-        return extDir;
-      }
-    }
     if (!await dir.exists()) {
       await dir.create(recursive: true);
     }

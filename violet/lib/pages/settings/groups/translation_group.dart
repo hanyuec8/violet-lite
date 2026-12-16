@@ -6,47 +6,255 @@ import 'package:material_design_icons_flutter/material_design_icons_flutter.dart
 import 'package:violet/component/translation/comic_detector_engine.dart';
 import 'package:violet/component/translation/llama_jako_engine.dart';
 import 'package:violet/component/translation/manga_ocr_nar_engine.dart';
-import 'package:violet/component/translation/ppocr_v5_engine.dart';
 import 'package:violet/component/translation/translation_telemetry.dart';
 import 'package:violet/pages/settings/settings_widgets.dart';
 import 'package:violet/pages/settings/translation_model_manager_sheet.dart';
 import 'package:violet/settings/settings.dart';
 
 String buildTranslationModelSummaryLabel({
-  required bool tier1,
+  bool tier1 = false,
   required bool tier2,
   required bool det,
   required bool jaOcr,
-  required bool enOcr,
-  required bool zhOcr,
+  bool enOcr = false,
+  bool zhOcr = false,
 }) {
-  if (!tier1 && !tier2) {
-    return '미설치 · 탭하여 내 기기 맞춤 모델 추천 받기';
+  if (!tier2) {
+    return '미설치 · 탭하여 일본어 번역 모델 설치';
+  }
+  if (!det || !jaOcr) {
+    return 'Qwen3 0.47B · 말풍선 검출기/OCR 설치 필요';
+  }
+  return 'Qwen3 0.47B · 일본어 고속 번역 준비됨';
+}
+
+bool shouldShowTranslationModelManager({
+  required bool autoTranslateEnabled,
+  required bool hasInstalledModels,
+}) {
+  return autoTranslateEnabled || hasInstalledModels;
+}
+
+Future<bool> _areCoreTranslationModelsInstalled() async {
+  try {
+    final t2 = await LlamaJaKoEngine.instance.isTierInstalled(LlamaTier.tier2);
+    final det = await ComicDetectorEngine.instance.isInstalled();
+    final jaOcr = await MangaOcrNarEngine.instance.isInstalled();
+    return t2 && det && jaOcr;
+  } catch (_) {
+    return false;
+  }
+}
+
+Future<bool> _areAnyTranslationModelsInstalled() async {
+  try {
+    final t2 = await LlamaJaKoEngine.instance.isTierInstalled(LlamaTier.tier2);
+    final det = await ComicDetectorEngine.instance.isInstalled();
+    final jaOcr = await MangaOcrNarEngine.instance.isInstalled();
+    return t2 || det || jaOcr;
+  } catch (_) {
+    return false;
+  }
+}
+
+Widget _buildNoticeRow({
+  required IconData icon,
+  required String title,
+  required String body,
+  required Color accent,
+  required Color titleColor,
+  required Color bodyColor,
+}) {
+  return Padding(
+    padding: const EdgeInsets.only(bottom: 10),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 1),
+          child: Icon(icon, size: 17, color: accent),
+        ),
+        const SizedBox(width: 9),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: titleColor,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                body,
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.4,
+                  color: bodyColor,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+Future<bool> showAutoTranslateNoticeDialog(BuildContext context) async {
+  final isDark = Settings.themeWhat.value;
+  final major = Settings.majorColor.value;
+  final accent = isDark
+      ? Color.lerp(major, Colors.white, 0.35)!
+      : major;
+  final titleColor = isDark ? Colors.white : Colors.black87;
+  final bodyColor = isDark ? Colors.white.withValues(alpha: 0.82) : Colors.black87;
+  final subColor = isDark ? Colors.white70 : Colors.black54;
+
+  final res = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: isDark ? const Color(0xFF1C1C24) : Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: accent.withValues(alpha: 0.35)),
+      ),
+      titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+      contentPadding: const EdgeInsets.fromLTRB(20, 6, 20, 12),
+      actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      title: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(7),
+            decoration: BoxDecoration(
+              color: major.withValues(alpha: isDark ? 0.28 : 0.12),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Icon(MdiIcons.translate, size: 18, color: accent),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              '온디바이스 자동번역 안내',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: titleColor,
+              ),
+            ),
+          ),
+        ],
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '기기에 경량 AI 모델(Qwen3 0.47B)을 내려받아 인터넷 없이 일본어 만화를 번역합니다.',
+              style: TextStyle(fontSize: 12.5, height: 1.45, color: subColor),
+            ),
+            const SizedBox(height: 14),
+            _buildNoticeRow(
+              icon: Icons.speed_rounded,
+              title: '처리 성능',
+              body: '플래그십 NPU 기준 페이지당 약 1.2초(CPU 약 1.7초), RAM 약 400~750 MB 사용',
+              accent: accent,
+              titleColor: titleColor,
+              bodyColor: bodyColor,
+            ),
+            _buildNoticeRow(
+              icon: Icons.translate_rounded,
+              title: '지원 언어',
+              body: '일본어 만화 전용으로 동작합니다.',
+              accent: accent,
+              titleColor: titleColor,
+              bodyColor: bodyColor,
+            ),
+            _buildNoticeRow(
+              icon: Icons.warning_amber_rounded,
+              title: '품질 및 발열 주의',
+              body: '경량 모델 특성상 손글씨·효과음·슬랭은 오역되거나 누락될 수 있으며, 연속 열람 시 배터리 소모와 발열이 늘어날 수 있습니다.',
+              accent: accent,
+              titleColor: titleColor,
+              bodyColor: bodyColor,
+            ),
+            _buildNoticeRow(
+              icon: Icons.sd_storage_outlined,
+              title: '필요 저장 공간',
+              body: '설치 약 305 MB (안전 설치 여유 공간 650 MB 권장)',
+              accent: accent,
+              titleColor: titleColor,
+              bodyColor: bodyColor,
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          style: TextButton.styleFrom(foregroundColor: subColor),
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: const Text('취소'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: major,
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          ),
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: const Text(
+            '확인 후 모델 설치',
+            style: TextStyle(fontWeight: FontWeight.w700),
+          ),
+        ),
+      ],
+    ),
+  );
+  return res ?? false;
+}
+
+Future<void> _handleAutoTranslateToggle(
+  BuildContext context,
+  bool nextValue,
+  VoidCallback reload,
+) async {
+  if (!nextValue) {
+    await Settings.autoTranslate.setValue(false);
+    reload();
+    return;
   }
 
-  final modelLabel = tier1 && tier2
-      ? 'HY-MT1.5 · Qwen3'
-      : (tier1 ? 'HY-MT1.5 1.6B' : 'Qwen3 0.47B');
-
-  final readyLangs = <String>[
-    if (det && jaOcr) '일본어',
-    if (det && enOcr && tier1) '영어',
-    if (det && zhOcr && tier1) '중국어',
-  ];
-
-  if (readyLangs.isEmpty) {
-    return '$modelLabel · 말풍선 검출기/OCR 설치 필요';
+  final ready = await _areCoreTranslationModelsInstalled();
+  if (ready) {
+    await Settings.autoTranslate.setValue(true);
+    reload();
+    return;
   }
 
-  final hasUnbackedOcr = !tier1 && (enOcr || zhOcr);
-  final langText = readyLangs.join(' · ');
-  if (hasUnbackedOcr) {
-    return '$modelLabel · $langText 준비됨 (영/중 번역은 HY-MT1.5 필요)';
+  if (!context.mounted) return;
+  final confirmed = await showAutoTranslateNoticeDialog(context);
+  if (!confirmed || !context.mounted) return;
+
+  await showTranslationModelManagerSheet(
+    context: context,
+    autoStartInstall: true,
+    onUpdated: () async {
+      final installed = await _areCoreTranslationModelsInstalled();
+      if (installed && !Settings.autoTranslate.value) {
+        await Settings.autoTranslate.setValue(true);
+      }
+      reload();
+    },
+  );
+  final installedAfter = await _areCoreTranslationModelsInstalled();
+  if (Settings.autoTranslate.value != installedAfter) {
+    await Settings.autoTranslate.setValue(installedAfter);
   }
-  if (!tier1 && tier2) {
-    return '$modelLabel · $langText 고속 번역 준비됨';
-  }
-  return '$modelLabel · $langText 번역 준비됨';
+  reload();
 }
 
 List<Widget> buildTranslationGroup(
@@ -55,7 +263,49 @@ List<Widget> buildTranslationGroup(
 ) {
   return [
     const SettingGroupName(name: '번역'),
-    buildSettingItems([
+    _TranslationSettingItems(reload: reload),
+  ];
+}
+
+class _TranslationSettingItems extends StatefulWidget {
+  final VoidCallback reload;
+
+  const _TranslationSettingItems({required this.reload});
+
+  @override
+  State<_TranslationSettingItems> createState() =>
+      _TranslationSettingItemsState();
+}
+
+class _TranslationSettingItemsState extends State<_TranslationSettingItems> {
+  bool _hasInstalledModels = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshInstalledStatus();
+  }
+
+  @override
+  void didUpdateWidget(covariant _TranslationSettingItems oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _refreshInstalledStatus();
+  }
+
+  Future<void> _refreshInstalledStatus() async {
+    final installed = await _areAnyTranslationModelsInstalled();
+    if (!mounted || installed == _hasInstalledModels) return;
+    setState(() => _hasInstalledModels = installed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final showModelManager = shouldShowTranslationModelManager(
+      autoTranslateEnabled: Settings.autoTranslate.value,
+      hasInstalledModels: _hasInstalledModels,
+    );
+
+    return buildSettingItems([
       InkWell(
         customBorder: const RoundedRectangleBorder(
           borderRadius: BorderRadius.all(Radius.circular(8.0)),
@@ -66,23 +316,29 @@ List<Widget> buildTranslationGroup(
           subtitle: const Text('한국어가 아닌 작품 열람 시 자동으로 번역합니다'),
           trailing: Switch(
             value: Settings.autoTranslate.value,
-            onChanged: (newValue) async {
-              await Settings.autoTranslate.setValue(newValue);
-              reload();
-            },
+            onChanged: (newValue) =>
+                _handleAutoTranslateToggle(context, newValue, widget.reload),
             activeTrackColor: Settings.majorColor.value,
             activeThumbColor: Settings.majorAccentColor.value,
           ),
         ),
-        onTap: () async {
-          await Settings.autoTranslate.setValue(!Settings.autoTranslate.value);
-          reload();
-        },
+        onTap: () => _handleAutoTranslateToggle(
+          context,
+          !Settings.autoTranslate.value,
+          widget.reload,
+        ),
       ),
-      _ModelManagerSummaryTile(onUpdated: reload),
-      _TelemetryOptInTile(onChanged: reload),
-    ]),
-  ];
+      if (showModelManager) ...[
+        _ModelManagerSummaryTile(
+          onUpdated: () {
+            _refreshInstalledStatus();
+            widget.reload();
+          },
+        ),
+        _TelemetryOptInTile(onChanged: widget.reload),
+      ],
+    ]);
+  }
 }
 
 class _ModelManagerSummaryTile extends StatefulWidget {
@@ -96,7 +352,7 @@ class _ModelManagerSummaryTile extends StatefulWidget {
 }
 
 class _ModelManagerSummaryTileState extends State<_ModelManagerSummaryTile> {
-  String _summary = 'HY-MT1.5 · Qwen3 · OCR 모델 설치 및 NPU/CPU 설정';
+  String _summary = 'Qwen3 0.47B · 일본어 만화 온디바이스 번역 모델 관리';
 
   @override
   void initState() {
@@ -104,24 +360,24 @@ class _ModelManagerSummaryTileState extends State<_ModelManagerSummaryTile> {
     _loadSummary();
   }
 
+  @override
+  void didUpdateWidget(covariant _ModelManagerSummaryTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _loadSummary();
+  }
+
   Future<void> _loadSummary() async {
     try {
       final llama = LlamaJaKoEngine.instance;
-      final t1 = await llama.isTierInstalled(LlamaTier.tier1);
       final t2 = await llama.isTierInstalled(LlamaTier.tier2);
       final det = await ComicDetectorEngine.instance.isInstalled();
       final jaOcr = await MangaOcrNarEngine.instance.isInstalled();
-      final enOcr = await PpOcrV5Engine.instance.isInstalled(PpOcrSpec.en);
-      final zhOcr = await PpOcrV5Engine.instance.isInstalled(PpOcrSpec.zh);
       if (!mounted) return;
       setState(() {
         _summary = buildTranslationModelSummaryLabel(
-          tier1: t1,
           tier2: t2,
           det: det,
           jaOcr: jaOcr,
-          enOcr: enOcr,
-          zhOcr: zhOcr,
         );
       });
     } catch (_) {}

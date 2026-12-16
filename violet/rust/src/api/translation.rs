@@ -47,35 +47,30 @@ impl MangaNormalizer {
             s = s.replace("  ", " ");
         }
 
-        // 2. 만화 특유의 장음 기호 연속 압축 (ーーー, ～～～ -> ー, ～)
+        // 2. 만화 특유의 장음 기호(ーーー, ～～～) 및 과도한 촉음(っっ -> っ) 압축
         let mut cleaned = String::with_capacity(s.len());
         let mut prev_ch: Option<char> = None;
-        let mut repeat_count = 0;
 
         for ch in s.chars() {
-            if ch == 'ー' || ch == '～' || ch == '~' {
-                if prev_ch == Some(ch) {
-                    repeat_count += 1;
-                    if repeat_count < 1 {
-                        cleaned.push(ch);
-                    }
-                } else {
-                    repeat_count = 0;
+            if matches!(ch, 'ー' | '～' | '~' | 'っ' | 'ッ') {
+                if prev_ch != Some(ch) {
                     prev_ch = Some(ch);
                     cleaned.push(ch);
                 }
             } else {
-                repeat_count = 0;
                 prev_ch = Some(ch);
                 cleaned.push(ch);
             }
         }
         s = cleaned;
 
-        // 3. 만화 구어체 극단적 오탈자/탁점 노이즈만 최소 교정 (mT5 v7은 구어체 코퍼스 학습 모델이므로 말투는 보존)
+        // 3. 만화 구어체 극단적 오탈자/탁점 노이즈 및 세로쓰기 끝음절 누락 최소 교정
         s = s.replace("らいじょぶ", "だいじょうぶ");
         s = s.replace("あ゛ぁ゛っ", "あああっ");
         s = s.replace("あ゛ぁ゛", "あああ");
+        if s.contains("ありがとうございま") && !s.contains("ありがとうございます") {
+            s = s.replace("ありがとうございま", "ありがとうございます");
+        }
 
         s
     }

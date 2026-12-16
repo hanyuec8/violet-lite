@@ -188,7 +188,9 @@ void main() {
         llamaTranslate: (texts, _) async {
           llmCalls.add(List<String>.from(texts));
           return LlamaTranslationResponse(
-            translations: [for (final t in texts) 'LLM:$t'],
+            translations: [
+              for (final t in texts) t == '希遊ちゃん' ? '키유쨩' : '아니...',
+            ],
             tier: LlamaTier.tier1,
             modelId: 'hymt-1.6b',
             activeBackend: 'htp',
@@ -221,9 +223,143 @@ void main() {
       // Page 2: '希遊ちゃん' should now hit Short Cache (0ms); 'いや…' must still go to LLM!
       final out2 = await router.translateJaBatch(['希遊ちゃん', 'いや…']);
       expect(out2.shortCacheHitCount, 1);
-      expect(out2.translations[0], 'LLM:希遊ちゃん');
+      expect(out2.translations[0], '키유쨩');
       expect(out2.engines[0], 'Short Cache (0ms)');
       expect(llmCalls.last, ['いや…']);
+    });
+
+    test('Splits multi-sentence Japanese and recovers when output leaks kana', () async {
+      JaDictFastPath.resetForTest();
+      expect(JaDictFastPath.lookup('えっっろ…'), '야해...');
+      expect(JaDictFastPath.lookup('ありがとうございま…！'), '감사합니다...!');
+      expect(
+        JaShortUtteranceCache.isLikelyCorruptedTranslation(
+          'ありがとうございま…！それじゃあ、し、失礼します',
+          'ありがとうございま…！ 그렇다면, 실례합니다.',
+        ),
+        isTrue,
+      );
+      expect(
+        splitJapaneseClauses('ありがとうございま…！ それじゃあ、し、失礼します'),
+        ['ありがとうございま…！', 'それじゃあ、し、失礼します'],
+      );
+
+      final router = JaTranslationRouter(
+        rustBatchPreprocess: (texts) => [
+          for (final t in texts)
+            RustDictPreprocessItem(
+              normalizedSource: t.trim(),
+              translatedText: t.trim(),
+              isResolvedByDictionary: false,
+            ),
+        ],
+        polishKorean: (ko, ja) => ko.trim(),
+        isLlamaInstalled: () async => true,
+        llamaTranslate: (texts, priority) async {
+          return LlamaTranslationResponse(
+            tier: LlamaTier.tier2,
+            modelId: 'test',
+            translations: [
+              for (final t in texts)
+                t.contains('ありがとうございま') && t.contains('失礼')
+                    ? 'ありがとうございま…！ 그렇다면, 실례합니다.'
+                    : '그럼 실례하겠습니다.',
+            ],
+            activeBackend: 'npu',
+            offloadedLayers: 28,
+            elapsedMs: 10,
+            recoveredIndices: const [],
+          );
+        },
+        warmUpMt5: () async {},
+        isMt5Installed: () async => false,
+        mt5Translate: (_) async => null,
+        isFumetoInstalled: () async => false,
+        fumetoTranslatePage: (_) async => null,
+        isKet5Installed: () async => false,
+        ket5Translate: (_) async => null,
+        isFirefoxEnKoInstalled: () async => false,
+        firefoxEnKoTranslate: (_) async => null,
+        onnxNllbTranslate: (_, {required srcLang}) async => null,
+        shortCache: null,
+      );
+
+      final res = await router.translateJaBatch([
+        'ありがとうございま…！ それじゃあ、し、失礼します',
+      ]);
+      expect(res.translations.single, '감사합니다...! 그럼 실례하겠습니다.');
+    });
+
+    test('Proactively splits clauses before LLM so Fast-Path resolves prefixes and blocks 1-2 kana cache pollution',
+        () async {
+      JaDictFastPath.resetForTest();
+      expect(JaDictFastPath.lookup('おい！'), '어이!');
+      expect(
+        JaShortUtteranceCache.isLikelyCorruptedTranslation(
+          'おい！そこはっ…',
+          'おい！ 거기까지는…',
+        ),
+        isTrue,
+      );
+
+      final tmpDir = await Directory.systemTemp.createTemp('ja_zero_kana_cache_');
+      addTearDown(() async {
+        if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+      });
+      final backing = File('${tmpDir.path}${Platform.pathSeparator}cache.json');
+      await backing.writeAsString(jsonEncode({
+        'schema_version': 1,
+        'entries': {
+          'default::おい!そこはっ...': 'おい！ 거기까지는…',
+        },
+      }));
+
+      final cache = JaShortUtteranceCache.forTest(backingFile: backing);
+      await cache.ensureLoaded();
+      expect(cache.size, 0);
+
+      final llmInputs = <List<String>>[];
+      final router = JaTranslationRouter(
+        rustBatchPreprocess: (texts) => [
+          for (final t in texts)
+            RustDictPreprocessItem(
+              normalizedSource: t.trim(),
+              translatedText: t.trim(),
+              isResolvedByDictionary: false,
+            ),
+        ],
+        polishKorean: (ko, ja) => ko.trim(),
+        isLlamaInstalled: () async => true,
+        llamaTranslate: (texts, priority) async {
+          llmInputs.add(List<String>.from(texts));
+          return LlamaTranslationResponse(
+            tier: LlamaTier.tier2,
+            modelId: 'test',
+            translations: [for (final _ in texts) '거기는…'],
+            activeBackend: 'npu',
+            offloadedLayers: 28,
+            elapsedMs: 5,
+            recoveredIndices: const [],
+          );
+        },
+        warmUpMt5: () async {},
+        isMt5Installed: () async => false,
+        mt5Translate: (_) async => null,
+        isFumetoInstalled: () async => false,
+        fumetoTranslatePage: (_) async => null,
+        isKet5Installed: () async => false,
+        ket5Translate: (_) async => null,
+        isFirefoxEnKoInstalled: () async => false,
+        firefoxEnKoTranslate: (_) async => null,
+        onnxNllbTranslate: (_, {required srcLang}) async => null,
+        shortCache: cache,
+      );
+
+      final res = await router.translateJaBatch(['おい！そこはっ…']);
+      expect(llmInputs.single, ['そこはっ…']);
+      expect(res.fastPathHitCount, 1);
+      expect(res.translations.single, '어이! 거기는…');
+      await cache.persistIfDirty();
     });
   });
 }

@@ -7,12 +7,10 @@ import 'package:flutter/material.dart';
 import 'package:violet/component/translation/comic_detector_engine.dart';
 import 'package:violet/component/translation/llama_jako_engine.dart';
 import 'package:violet/component/translation/manga_ocr_nar_engine.dart';
-import 'package:violet/component/translation/ppocr_v5_engine.dart';
 import 'package:violet/component/translation/translation_bundle_installer.dart';
 import 'package:violet/component/translation/translation_model_catalog.dart';
 import 'package:violet/component/translation/translation_telemetry.dart';
 import 'package:violet/component/translation/violet_translation_pipeline.dart';
-import 'package:violet/pages/settings/widgets/model_comparison_card.dart';
 import 'package:violet/settings/settings.dart';
 
 class TranslationInstalledSnapshot {
@@ -32,21 +30,19 @@ class TranslationInstalledSnapshot {
     this.tier2 = false,
   });
 
-  bool get hasAnyLlm => tier1 || tier2;
+  bool get hasAnyLlm => tier2;
   bool get hasCoreVision => det && jaOcr;
 
   int get estimatedInstalledBytes =>
       (det ? TranslationModelCatalog.detectorSizeBytes : 0) +
       (jaOcr ? TranslationModelCatalog.jaOcrSizeBytes : 0) +
-      (enOcr ? TranslationModelCatalog.enOcrSizeBytes : 0) +
-      (zhOcr ? TranslationModelCatalog.zhOcrSizeBytes : 0) +
-      (tier1 ? LlamaCatalogSpec.tier1.estimatedSizeBytes : 0) +
       (tier2 ? LlamaCatalogSpec.tier2.estimatedSizeBytes : 0);
 }
 
 Future<void> showTranslationModelManagerSheet({
   required BuildContext context,
   VoidCallback? onUpdated,
+  bool autoStartInstall = false,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -59,13 +55,163 @@ Future<void> showTranslationModelManagerSheet({
     ),
     builder: (ctx) => DraggableScrollableSheet(
       expand: false,
-      initialChildSize: 0.78,
-      maxChildSize: 0.94,
-      minChildSize: 0.48,
+      initialChildSize: 0.62,
+      maxChildSize: 0.90,
+      minChildSize: 0.42,
       builder: (_, scrollCtrl) => TranslationModelManagerSheetBody(
         scrollController: scrollCtrl,
         onUpdated: onUpdated,
+        autoStartInstall: autoStartInstall,
       ),
+    ),
+  );
+}
+
+Widget _buildTelemetryDialogRow({
+  required IconData icon,
+  required String title,
+  required String body,
+  required Color accent,
+  required Color titleColor,
+  required Color bodyColor,
+}) {
+  return Padding(
+    padding: const EdgeInsets.only(bottom: 10),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 1),
+          child: Icon(icon, size: 17, color: accent),
+        ),
+        const SizedBox(width: 9),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: titleColor,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                body,
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.4,
+                  color: bodyColor,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+Future<bool?> showTelemetryOptInDialog(BuildContext context) {
+  final isDark = Settings.themeWhat.value;
+  final major = Settings.majorColor.value;
+  final accent = isDark ? Color.lerp(major, Colors.white, 0.35)! : major;
+  final titleColor = isDark ? Colors.white : Colors.black87;
+  final bodyColor = isDark ? Colors.white.withValues(alpha: 0.82) : Colors.black87;
+  final subColor = isDark ? Colors.white70 : Colors.black54;
+
+  return showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: isDark ? const Color(0xFF1C1C24) : Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: accent.withValues(alpha: 0.35)),
+      ),
+      titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+      contentPadding: const EdgeInsets.fromLTRB(20, 6, 20, 12),
+      actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      title: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(7),
+            decoration: BoxDecoration(
+              color: major.withValues(alpha: isDark ? 0.28 : 0.12),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Icon(Icons.cloud_upload_outlined, size: 18, color: accent),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              '번역 품질 개선 참여 (익명)',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: titleColor,
+              ),
+            ),
+          ),
+        ],
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '더 자연스러운 만화 번역을 위해 익명 번역 데이터를 수집할까요?',
+              style: TextStyle(fontSize: 12.5, height: 1.45, color: subColor),
+            ),
+            const SizedBox(height: 14),
+            _buildTelemetryDialogRow(
+              icon: Icons.description_outlined,
+              title: '전송되는 정보',
+              body: '대사 원문, 번역 결과, 기기 모델, 번역 모델 정보만 전송합니다.',
+              accent: accent,
+              titleColor: titleColor,
+              bodyColor: bodyColor,
+            ),
+            _buildTelemetryDialogRow(
+              icon: Icons.lock_outline_rounded,
+              title: '수집하지 않는 정보',
+              body: '작품 ID, 페이지 이미지, 개인정보는 절대 수집하지 않습니다.',
+              accent: accent,
+              titleColor: titleColor,
+              bodyColor: bodyColor,
+            ),
+            _buildTelemetryDialogRow(
+              icon: Icons.settings_outlined,
+              title: '언제든 변경 가능',
+              body: '설정 > 번역에서 참여 여부를 언제든지 바꿀 수 있습니다.',
+              accent: accent,
+              titleColor: titleColor,
+              bodyColor: bodyColor,
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          style: TextButton.styleFrom(foregroundColor: subColor),
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: const Text('건너뛰기'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: major,
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          ),
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: const Text(
+            '참여하기',
+            style: TextStyle(fontWeight: FontWeight.w700),
+          ),
+        ),
+      ],
     ),
   );
 }
@@ -73,6 +219,7 @@ Future<void> showTranslationModelManagerSheet({
 class TranslationModelManagerSheetBody extends StatefulWidget {
   final ScrollController? scrollController;
   final VoidCallback? onUpdated;
+  final bool autoStartInstall;
 
   /// 테스트 주입용 기기 진단 스냅샷
   final DeviceCapabilityReport? initialCapabilityForTest;
@@ -103,6 +250,7 @@ class TranslationModelManagerSheetBody extends StatefulWidget {
     super.key,
     this.scrollController,
     this.onUpdated,
+    this.autoStartInstall = false,
     this.initialCapabilityForTest,
     this.initialInstalledStateForTest,
     this.initialDiskSpaceForTest,
@@ -119,20 +267,13 @@ class TranslationModelManagerSheetBody extends StatefulWidget {
 
 class _TranslationModelManagerSheetBodyState
     extends State<TranslationModelManagerSheetBody> {
-  DeviceCapabilityReport? _capability;
-  LlamaBackend _backendOverride = LlamaBackend.auto;
-  LlamaTier? _tierOverride;
   DiskSpaceStatus? _diskSpace;
 
   bool _detInstalled = false;
   bool _jaOcrInstalled = false;
-  bool _enOcrInstalled = false;
-  bool _zhOcrInstalled = false;
-  bool _tier1Installed = false;
   bool _tier2Installed = false;
 
   bool _telemetryEnabled = false;
-  bool _showTelemetryOptInStep = false;
   bool _telemetryPromptDismissed = false;
 
   final Map<String, double> _progress = {};
@@ -141,23 +282,18 @@ class _TranslationModelManagerSheetBodyState
 
   BundleInstallProgress? _bundleProgress;
   String? _bundleError;
-  LlamaTier? _failedBundleTier;
-  bool _failedIncludeEn = false;
-  bool _failedIncludeZh = false;
-
-  bool _benchmarkRunning = false;
-  final Map<LlamaTier, LlamaBenchmarkResult> _measuredBenchmarks = {};
-  String? _shaVerifyMessage;
 
   TranslationBundleInstaller get _bundleInstaller =>
       widget.bundleInstallerForTest ?? const TranslationBundleInstaller();
 
-  bool get _hasAnyLlm => _tier1Installed || _tier2Installed;
+  int get _bundleTotalBytes =>
+      TranslationModelCatalog.detectorSizeBytes +
+      TranslationModelCatalog.jaOcrSizeBytes +
+      LlamaCatalogSpec.tier2.estimatedSizeBytes;
 
   @override
   void initState() {
     super.initState();
-    _capability = widget.initialCapabilityForTest;
     if (widget.initialInstalledStateForTest != null) {
       _applySnapshot(widget.initialInstalledStateForTest!);
     }
@@ -167,34 +303,29 @@ class _TranslationModelManagerSheetBodyState
     if (widget.initialTelemetryEnabledForTest != null) {
       _telemetryEnabled = widget.initialTelemetryEnabledForTest!;
     }
-    unawaited(_refreshState());
+    unawaited(_initAndMaybeAutoInstall());
+  }
+
+  Future<void> _initAndMaybeAutoInstall() async {
+    await _refreshState();
+    if (!mounted || !widget.autoStartInstall) return;
+    final allReady = _detInstalled && _jaOcrInstalled && _tier2Installed;
+    if (!allReady) {
+      await _runBundleInstall();
+    }
   }
 
   void _applySnapshot(TranslationInstalledSnapshot snap) {
     _detInstalled = snap.det;
     _jaOcrInstalled = snap.jaOcr;
-    _enOcrInstalled = snap.enOcr;
-    _zhOcrInstalled = snap.zhOcr;
-    _tier1Installed = snap.tier1;
     _tier2Installed = snap.tier2;
   }
 
   Future<void> _refreshState() async {
     final isTestInjected = widget.initialInstalledStateForTest != null;
-    final llama = LlamaJaKoEngine.instance;
-
-    DeviceCapabilityReport? cap = widget.initialCapabilityForTest;
-    if (cap == null && !isTestInjected) {
-      try {
-        await llama.ensureSettingsLoaded();
-        cap = await llama.detectDeviceCapability();
-      } catch (_) {}
-    }
-
     if (isTestInjected) {
       if (!mounted) return;
       setState(() {
-        _capability = cap;
         _diskSpace = widget.initialDiskSpaceForTest ?? _diskSpace;
         _telemetryEnabled =
             widget.initialTelemetryEnabledForTest ?? _telemetryEnabled;
@@ -202,73 +333,67 @@ class _TranslationModelManagerSheetBodyState
       return;
     }
 
+    final llama = LlamaJaKoEngine.instance;
+    try {
+      await llama.ensureSettingsLoaded();
+      if (llama.tierOverride != LlamaTier.tier2) {
+        await llama.setTierOverride(LlamaTier.tier2);
+      }
+      if (llama.backendOverride != LlamaBackend.auto) {
+        await llama.setBackendOverride(LlamaBackend.auto);
+      }
+    } catch (_) {}
+
     await TranslationTelemetryService.instance.ensureLoaded();
 
     final det = await ComicDetectorEngine.instance.isInstalled();
     final jaOcr = await MangaOcrNarEngine.instance.isInstalled();
-    final enOcr = await PpOcrV5Engine.instance.isInstalled(PpOcrSpec.en);
-    final zhOcr = await PpOcrV5Engine.instance.isInstalled(PpOcrSpec.zh);
-    final t1 = await llama.isTierInstalled(LlamaTier.tier1);
     final t2 = await llama.isTierInstalled(LlamaTier.tier2);
 
-    final rec = TranslationModelCatalog.recommend(cap);
     DiskSpaceStatus? space = widget.initialDiskSpaceForTest;
     if (space == null) {
       try {
-        space = await llama.checkDiskSpaceForSize(rec.bundleTotalBytes);
+        space = await llama.checkDiskSpaceForSize(_bundleTotalBytes);
       } catch (_) {}
     }
 
     if (!mounted) return;
     setState(() {
-      _capability = cap;
-      _backendOverride = llama.backendOverride;
-      _tierOverride = llama.tierOverride;
       _diskSpace = space;
       _detInstalled = det;
       _jaOcrInstalled = jaOcr;
-      _enOcrInstalled = enOcr;
-      _zhOcrInstalled = zhOcr;
-      _tier1Installed = t1;
       _tier2Installed = t2;
       _telemetryEnabled = TranslationTelemetryService.instance.enabled;
     });
   }
 
-  Future<void> _runBundleInstall(
-    LlamaTier tier, {
-    bool includeEnOcr = false,
-    bool includeZhOcr = false,
-  }) async {
+  Future<void> _runBundleInstall() async {
     if (_bundleProgress != null) return;
-    final wasFirstTime = !_hasAnyLlm;
+    final wasFirstTime = !_tier2Installed;
 
     setState(() {
       _bundleError = null;
-      _failedBundleTier = null;
-      _failedIncludeEn = false;
-      _failedIncludeZh = false;
-      _bundleProgress = BundleInstallProgress(
+      _bundleProgress = const BundleInstallProgress(
         overallProgress: 0.0,
         currentStepIndex: 1,
-        totalSteps: 3 + (includeEnOcr ? 1 : 0) + (includeZhOcr ? 1 : 0),
+        totalSteps: 3,
         currentComponent: BundleComponentId.yoloDetector,
         stepLabel: '설치 준비 중',
         detailMessage: '',
-        completedComponents: const [],
+        completedComponents: [],
       );
     });
 
     final steps = widget.bundleStepsBuilderForTest != null
         ? widget.bundleStepsBuilderForTest!(
-            tier,
-            includeEnOcr: includeEnOcr,
-            includeZhOcr: includeZhOcr,
+            LlamaTier.tier2,
+            includeEnOcr: false,
+            includeZhOcr: false,
           )
         : TranslationBundleInstaller.buildDefaultBundleSteps(
-            tier,
-            includeEnOcr: includeEnOcr,
-            includeZhOcr: includeZhOcr,
+            LlamaTier.tier2,
+            includeEnOcr: false,
+            includeZhOcr: false,
           );
 
     try {
@@ -279,35 +404,39 @@ class _TranslationModelManagerSheetBodyState
           setState(() => _bundleProgress = p);
         },
       );
+      if (widget.initialInstalledStateForTest == null) {
+        await LlamaJaKoEngine.instance.setTierOverride(LlamaTier.tier2);
+        await LlamaJaKoEngine.instance.setBackendOverride(LlamaBackend.auto);
+      }
       PipelineService.instance.clearCache();
       widget.onUpdated?.call();
 
       if (widget.initialInstalledStateForTest != null) {
         if (!mounted) return;
+        final shouldPrompt =
+            wasFirstTime && !_telemetryEnabled && !_telemetryPromptDismissed;
         setState(() {
           _detInstalled = true;
           _jaOcrInstalled = true;
-          if (includeEnOcr) _enOcrInstalled = true;
-          if (includeZhOcr) _zhOcrInstalled = true;
-          if (tier == LlamaTier.tier1) _tier1Installed = true;
-          if (tier == LlamaTier.tier2) _tier2Installed = true;
+          _tier2Installed = true;
           _bundleProgress = null;
-          if (wasFirstTime && !_telemetryEnabled && !_telemetryPromptDismissed) {
-            _showTelemetryOptInStep = true;
-          }
         });
+        if (shouldPrompt) {
+          await _promptTelemetryOptInDialog();
+        }
       } else {
         await _refreshState();
         if (!mounted) return;
+        final shouldPrompt = wasFirstTime &&
+            _tier2Installed &&
+            !_telemetryEnabled &&
+            !_telemetryPromptDismissed;
         setState(() {
           _bundleProgress = null;
-          if (wasFirstTime &&
-              _hasAnyLlm &&
-              !_telemetryEnabled &&
-              !_telemetryPromptDismissed) {
-            _showTelemetryOptInStep = true;
-          }
         });
+        if (shouldPrompt) {
+          await _promptTelemetryOptInDialog();
+        }
       }
     } on BundleInstallException catch (e) {
       if (widget.initialInstalledStateForTest == null) {
@@ -317,18 +446,12 @@ class _TranslationModelManagerSheetBodyState
       setState(() {
         _bundleProgress = null;
         _bundleError = e.toString();
-        _failedBundleTier = tier;
-        _failedIncludeEn = includeEnOcr;
-        _failedIncludeZh = includeZhOcr;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _bundleProgress = null;
         _bundleError = '설치 오류: $e';
-        _failedBundleTier = tier;
-        _failedIncludeEn = includeEnOcr;
-        _failedIncludeZh = includeZhOcr;
       });
     }
   }
@@ -371,320 +494,53 @@ class _TranslationModelManagerSheetBodyState
     }
   }
 
-  Future<void> _setTelemetryEnabled(
-    bool enabled, {
-    bool fromOptInStep = false,
-  }) async {
+  Future<void> _setTelemetryOptIn(bool enabled) async {
     if (widget.onTelemetryToggleForTest != null) {
       await widget.onTelemetryToggleForTest!(enabled);
     } else {
       await TranslationTelemetryService.instance.updateSettings(enabled: enabled);
-      if (!enabled) {
-        await TranslationTelemetryService.instance.clearBuffer();
-      }
     }
-    widget.onUpdated?.call();
     if (!mounted) return;
     setState(() {
       _telemetryEnabled = enabled;
-      if (fromOptInStep) {
-        _showTelemetryOptInStep = false;
-        _telemetryPromptDismissed = true;
-      }
+      _telemetryPromptDismissed = true;
     });
-    if (fromOptInStep) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            enabled
-                ? '참여해 주셔서 감사합니다. 설정 > 번역에서 언제든지 해제할 수 있어요.'
-                : '참여하지 않도록 설정했어요. 설정 > 번역에서 언제든지 다시 참여할 수 있어요.',
-          ),
-        ),
-      );
-    }
-  }
-
-  Future<void> _setBackend(LlamaBackend backend) async {
-    final llama = LlamaJaKoEngine.instance;
-    await llama.unloadModel();
-    await llama.setBackendOverride(backend);
-    PipelineService.instance.clearCache();
     widget.onUpdated?.call();
+  }
+
+  Future<void> _promptTelemetryOptInDialog() async {
     if (!mounted) return;
-    setState(() => _backendOverride = backend);
-  }
-
-  Future<void> _setTierOverride(LlamaTier tier) async {
-    final llama = LlamaJaKoEngine.instance;
-    await llama.unloadModel();
-    await llama.setTierOverride(tier);
-    PipelineService.instance.clearCache();
-    widget.onUpdated?.call();
-    if (!mounted) return;
-    setState(() => _tierOverride = tier);
-  }
-
-  Future<void> _runLiveBenchmark() async {
-    if (_benchmarkRunning || !_hasAnyLlm) return;
-    setState(() => _benchmarkRunning = true);
-    try {
-      final res = await LlamaJaKoEngine.instance.runBenchmarkSample();
-      if (!mounted) return;
-      setState(() {
-        _benchmarkRunning = false;
-        if (res.success && res.tier != null) {
-          _measuredBenchmarks[res.tier!] = res;
-        }
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(res.message)),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _benchmarkRunning = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('측정 오류: $e')),
-      );
-    }
-  }
-
-  Future<void> _verifySha256() async {
-    final tiers = <LlamaTier>[
-      if (_tier1Installed) LlamaTier.tier1,
-      if (_tier2Installed) LlamaTier.tier2,
-    ];
-    if (tiers.isEmpty) return;
-    setState(() => _shaVerifyMessage = '무결성 확인 중...');
-    final results = <String>[];
-    for (final tier in tiers) {
-      final info = await LlamaJaKoEngine.instance.inspectModel(
-        tier,
-        verifySha256: true,
-      );
-      final name = tier == LlamaTier.tier1 ? 'HY-MT' : 'Qwen3';
-      results.add(info.sha256Verified == true ? '$name 정상' : '$name 확인 불가');
-    }
-    if (!mounted) return;
-    setState(() => _shaVerifyMessage = results.join(' · '));
-  }
-
-  Future<void> _onAdditionalOcrInstallTap(PpOcrSpec spec) async {
-    final langName = spec.id == PpOcrSpec.en.id ? '영어' : '중국어';
-    if (_tier1Installed) {
-      await _runAction(
-        spec.id,
-        (report) => PpOcrV5Engine.instance.downloadModel(
-          spec,
-          onProgress: (p) => report(p / 100.0, '$p%'),
-        ),
-      );
-      return;
-    }
-
-    final choice = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('$langName 번역은 HY-MT가 필요해요'),
-        content: Text(
-          '$langName OCR만 받으면 글자 인식만 되고 번역은 되지 않아요.\n고품질 번역 (HY-MT)과 함께 설치할까요?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, 'cancel'),
-            child: const Text('취소'),
-          ),
-          OutlinedButton(
-            onPressed: () => Navigator.pop(ctx, 'ocr_only'),
-            child: const Text('OCR만 설치'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, 'bundle'),
-            child: Text('HY-MT + $langName 함께 설치'),
-          ),
-        ],
-      ),
-    );
-
-    if (!mounted || choice == null || choice == 'cancel') return;
-    if (choice == 'bundle') {
-      await _runBundleInstall(
-        LlamaTier.tier1,
-        includeEnOcr: spec.id == PpOcrSpec.en.id,
-        includeZhOcr: spec.id == PpOcrSpec.zh.id,
-      );
-    } else if (choice == 'ocr_only') {
-      await _runAction(
-        spec.id,
-        (report) => PpOcrV5Engine.instance.downloadModel(
-          spec,
-          onProgress: (p) => report(p / 100.0, '$p%'),
-        ),
-      );
-    }
-  }
-
-  Future<void> _onDeleteTier1Tap() async {
-    if (_enOcrInstalled || _zhOcrInstalled) {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('고품질 번역 (HY-MT) 삭제'),
-          content: const Text(
-            'HY-MT를 삭제하면 영어·중국어 번역이 중단됩니다. 계속 삭제할까요?',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('취소'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('삭제'),
-            ),
-          ],
-        ),
-      );
-      if (ok != true || !mounted) return;
-    }
-
-    await _runAction(
-      'llama_tier1',
-      (_) => LlamaJaKoEngine.instance.deleteModel(LlamaTier.tier1),
-    );
-  }
-
-  Future<void> _onDeleteDetectorTap() async {
-    if (_hasAnyLlm) {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('말풍선 인식기 삭제'),
-          content: const Text(
-            '말풍선 인식기를 삭제하면 모든 언어의 번역이 동작하지 않습니다.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('취소'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('삭제'),
-            ),
-          ],
-        ),
-      );
-      if (ok != true || !mounted) return;
-    }
-
-    await _runAction(
-      'yolo_det',
-      (_) => ComicDetectorEngine.instance.deleteModel(),
-    );
+    _telemetryPromptDismissed = true;
+    final choice = await showTelemetryOptInDialog(context);
+    if (!mounted || choice == null) return;
+    await _setTelemetryOptIn(choice);
   }
 
   Widget _buildBadge(String text, Color color, bool isDark) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: isDark ? 0.20 : 0.12),
+        color: color.withValues(alpha: isDark ? 0.18 : 0.12),
         borderRadius: BorderRadius.circular(6),
       ),
       child: Text(
         text,
         style: TextStyle(
           fontSize: 10.5,
-          fontWeight: FontWeight.w600,
+          fontWeight: FontWeight.w700,
           color: color,
         ),
       ),
     );
   }
 
-  Widget _buildTelemetryOptInCard(bool isDark, Color accent) {
-    final subColor = isDark ? Colors.white70 : Colors.black87;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(13),
-      decoration: BoxDecoration(
-        color: accent.withValues(alpha: isDark ? 0.18 : 0.10),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: accent.withValues(alpha: 0.45)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '설치 완료! 번역 품질 개선에 함께해 주시겠어요?',
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w700,
-                    color: isDark ? Colors.white : Colors.black87,
-                  ),
-                ),
-              ),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(),
-                icon: const Icon(Icons.close, size: 18),
-                onPressed: () => _setTelemetryEnabled(false, fromOptInStep: true),
-              ),
-            ],
-          ),
-          const SizedBox(height: 5),
-          Text(
-            '번역 문장만 익명으로 전달되며, 작품·이미지·개인정보는 수집하지 않아요.',
-            style: TextStyle(fontSize: 12, color: subColor),
-          ),
-          const SizedBox(height: 3),
-          Text(
-            '설정 > 번역에서 언제든지 참여하거나 해제할 수 있어요.',
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w600,
-              color: accent,
-            ),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: () =>
-                      _setTelemetryEnabled(false, fromOptInStep: true),
-                  child: const Text('지금은 안 함', style: TextStyle(fontSize: 12)),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: FilledButton(
-                  style: FilledButton.styleFrom(backgroundColor: accent),
-                  onPressed: () =>
-                      _setTelemetryEnabled(true, fromOptInStep: true),
-                  child: const Text('참여하기', style: TextStyle(fontSize: 12)),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildHeaderBanner(ModelRecommendation rec, bool isDark, Color accent) {
+  Widget _buildOnboardingOrStatusBanner(bool isDark, Color accent) {
     final subColor = isDark ? Colors.white70 : Colors.black54;
     final hasSpaceIssue = _diskSpace != null && !_diskSpace!.hasEnoughSpace;
 
-    if (!_hasAnyLlm) {
+    if (!_tier2Installed) {
       return Container(
-        padding: const EdgeInsets.all(13),
+        padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
           color: accent.withValues(alpha: isDark ? 0.14 : 0.08),
           borderRadius: BorderRadius.circular(13),
@@ -693,14 +549,31 @@ class _TranslationModelManagerSheetBodyState
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              '내 기기에서는 ${rec.headline}',
-              style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+            const Text(
+              '일본어 만화 오프라인 번역',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 5),
             Text(
-              rec.rationale,
-              style: TextStyle(fontSize: 12, color: subColor),
+              'Qwen3 0.47B 번역 모델과 말풍선 인식·일본어 읽기가 한 번에 설치되며, '
+              '기기 하드웨어(NPU/GPU/CPU)에 맞춰 자동 가속됩니다.',
+              style: TextStyle(fontSize: 12, color: subColor, height: 1.4),
+            ),
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: isDark
+                    ? Colors.black.withValues(alpha: 0.25)
+                    : Colors.white.withValues(alpha: 0.7),
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: Text(
+                '• 성능: 플래그십 NPU 기준 페이지당 약 1.2초(CPU 약 1.7초), RAM 약 400~750 MB\n'
+                '• 주의: 일본어 전용 · 경량 모델 특성상 일부 오역 및 연속 사용 시 발열 발생 가능',
+                style: TextStyle(fontSize: 11, color: subColor, height: 1.45),
+              ),
             ),
             if (hasSpaceIssue) ...[
               const SizedBox(height: 8),
@@ -714,20 +587,22 @@ class _TranslationModelManagerSheetBodyState
                 ),
               ),
             ],
-            const SizedBox(height: 11),
+            const SizedBox(height: 12),
             SizedBox(
               width: double.infinity,
               child: FilledButton(
                 style: FilledButton.styleFrom(
                   backgroundColor: accent,
-                  padding: const EdgeInsets.symmetric(vertical: 11),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
                 ),
-                onPressed: _bundleProgress == null
-                    ? () => _runBundleInstall(rec.recommendedTier)
-                    : null,
+                onPressed: _bundleProgress == null ? _runBundleInstall : null,
                 child: Text(
-                  '추천 모델로 바로 시작하기 (약 ${TranslationModelCatalog.formatBytesMb(rec.bundleTotalBytes)})',
-                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                  '번역 모델 설치하고 시작하기 (약 ${TranslationModelCatalog.formatBytesMb(_bundleTotalBytes)})',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
                 ),
               ),
             ),
@@ -736,38 +611,32 @@ class _TranslationModelManagerSheetBodyState
       );
     }
 
-    final activeName = _tier1Installed && _tier2Installed
-        ? (_tierOverride == LlamaTier.tier2 ? '빠른 번역 (Qwen3)' : '고품질 번역 (HY-MT)')
-        : (_tier1Installed ? '고품질 번역 (HY-MT)' : '빠른 번역 (Qwen3)');
-    final readyLangs = <String>[
-      if (_detInstalled && _jaOcrInstalled) '일본어',
-      if (_detInstalled && _enOcrInstalled && _tier1Installed) '영어',
-      if (_detInstalled && _zhOcrInstalled && _tier1Installed) '중국어',
-    ];
-
+    final visionReady = _detInstalled && _jaOcrInstalled;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
       decoration: BoxDecoration(
         color: accent.withValues(alpha: isDark ? 0.14 : 0.08),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
         children: [
-          Icon(Icons.check_circle, size: 18, color: accent),
+          Icon(
+            visionReady ? Icons.check_circle : Icons.info_outline,
+            size: 18,
+            color: accent,
+          ),
           const SizedBox(width: 8),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '사용 중: $activeName',
+                  visionReady ? '일본어 번역 준비 완료' : '말풍선·일본어 OCR 추가 설치 필요',
                   style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  readyLangs.isEmpty
-                      ? '번역 준비 필요'
-                      : '${readyLangs.join(' · ')} 번역 가능',
+                  'Qwen3 0.47B · 자동 가속 (NPU/GPU/CPU)',
                   style: TextStyle(fontSize: 11.5, color: subColor),
                 ),
               ],
@@ -782,39 +651,29 @@ class _TranslationModelManagerSheetBodyState
     final prog = _bundleProgress;
     if (prog == null && _bundleError == null) return const SizedBox.shrink();
 
-    if (prog != null) {
-      final pct = (prog.overallProgress * 100).round();
+    final subColor = isDark ? Colors.white70 : Colors.black54;
+    if (_bundleError != null) {
       return Container(
         margin: const EdgeInsets.only(top: 10),
         padding: const EdgeInsets.all(11),
         decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF22222A) : Colors.grey.shade100,
+          color: Colors.redAccent.withValues(alpha: 0.12),
           borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: Colors.redAccent.withValues(alpha: 0.35)),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Row(
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '설치 중 (${prog.currentStepIndex}/${prog.totalSteps}) · ${prog.stepLabel}',
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                  ),
-                ),
-                Text(
-                  '$pct%',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: accent,
-                  ),
-                ),
-              ],
+            const Icon(Icons.error_outline, size: 18, color: Colors.redAccent),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                _bundleError!,
+                style: const TextStyle(fontSize: 11.5),
+              ),
             ),
-            const SizedBox(height: 6),
-            LinearProgressIndicator(
-              value: prog.overallProgress > 0 ? prog.overallProgress : null,
+            TextButton(
+              onPressed: _runBundleInstall,
+              child: const Text('다시 시도'),
             ),
           ],
         ),
@@ -823,489 +682,181 @@ class _TranslationModelManagerSheetBodyState
 
     return Container(
       margin: const EdgeInsets.only(top: 10),
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.all(11),
       decoration: BoxDecoration(
-        color: Colors.redAccent.withValues(alpha: isDark ? 0.18 : 0.10),
+        color: isDark ? const Color(0xFF22222A) : Colors.grey.shade100,
         borderRadius: BorderRadius.circular(10),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.error_outline, size: 17, color: Colors.redAccent),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(_bundleError!, style: const TextStyle(fontSize: 11.5)),
-          ),
-          if (_failedBundleTier != null)
-            TextButton(
-              onPressed: () => _runBundleInstall(
-                _failedBundleTier!,
-                includeEnOcr: _failedIncludeEn,
-                includeZhOcr: _failedIncludeZh,
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '설치 중 (${prog!.currentStepIndex}/${prog.totalSteps}) · ${prog.stepLabel}',
+                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
               ),
-              child: const Text('다시 시도', style: TextStyle(fontSize: 12)),
+              Text(
+                '${(prog.overallProgress * 100).round()}%',
+                style: TextStyle(fontSize: 12, color: accent, fontWeight: FontWeight.w700),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          LinearProgressIndicator(value: prog.overallProgress),
+          if (prog.detailMessage.isNotEmpty) ...[
+            const SizedBox(height: 5),
+            Text(
+              prog.detailMessage,
+              style: TextStyle(fontSize: 11, color: subColor),
             ),
+          ],
         ],
       ),
     );
   }
 
-  Widget _buildModelChoiceCard({
-    required String id,
-    required String title,
-    required String metaLine,
-    required String comparisonLine,
-    required bool installed,
-    required VoidCallback onInstall,
-    required VoidCallback onDelete,
-    String? badge,
-    Color? badgeColor,
-  }) {
-    final isDark = Settings.themeWhat.value;
-    final accent = Settings.majorColor.value;
-    final isBusy = _busy.contains(id) || _bundleProgress != null;
-    final subColor = isDark ? Colors.white60 : Colors.black54;
+  Widget _buildSingleModelCard(bool isDark, Color accent) {
+    final spec = LlamaCatalogSpec.tier2;
+    final subColor = isDark ? Colors.white70 : Colors.black54;
+    final busy = _busy.contains('llama_tier2') || _bundleProgress != null;
 
     return Card(
       color: isDark ? const Color(0xFF22222A) : Colors.grey.shade100,
-      margin: const EdgeInsets.only(bottom: 8),
-      elevation: 0,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(
+          color: _tier2Installed
+              ? accent.withValues(alpha: 0.45)
+              : Colors.transparent,
+        ),
+      ),
       child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Row(
+        padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          title,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                      if (badge != null) ...[
-                        const SizedBox(width: 6),
-                        _buildBadge(badge, badgeColor ?? accent, isDark),
-                      ],
-                    ],
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Qwen3 0.47B (32K · v3-dpo Q4_0)',
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
                   ),
-                  const SizedBox(height: 3),
-                  Text(
-                    metaLine,
-                    style: TextStyle(fontSize: 11.5, color: subColor),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    comparisonLine,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
-                      color: isDark ? Colors.white : Colors.black87,
-                    ),
-                  ),
-                ],
-              ),
+                ),
+                _buildBadge(
+                  _tier2Installed ? '설치됨' : '미설치',
+                  _tier2Installed ? accent : Colors.blueGrey,
+                  isDark,
+                ),
+              ],
             ),
-            const SizedBox(width: 8),
-            if (_busy.contains(id))
-              const SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            else if (installed)
-              OutlinedButton(
-                onPressed: isBusy ? null : onDelete,
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.redAccent,
-                  visualDensity: VisualDensity.compact,
-                ),
-                child: const Text('삭제', style: TextStyle(fontSize: 12)),
-              )
-            else
-              FilledButton(
-                onPressed: isBusy ? null : onInstall,
-                style: FilledButton.styleFrom(
-                  backgroundColor: accent,
-                  visualDensity: VisualDensity.compact,
-                ),
-                child: const Text('설치', style: TextStyle(fontSize: 12)),
-              ),
+            const SizedBox(height: 4),
+            Text(
+              '일본어 만화 전용 · ${TranslationModelCatalog.formatBytesMb(spec.estimatedSizeBytes)} · 말풍선 인식 & 일본어 OCR 포함',
+              style: TextStyle(fontSize: 11.5, color: subColor),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                _buildComponentChip('번역 LLM', _tier2Installed, isDark, accent),
+                const SizedBox(width: 6),
+                _buildComponentChip('말풍선 인식', _detInstalled, isDark, accent),
+                const SizedBox(width: 6),
+                _buildComponentChip('일본어 OCR', _jaOcrInstalled, isDark, accent),
+                const Spacer(),
+                if (_tier2Installed)
+                  TextButton(
+                    onPressed: busy
+                        ? null
+                        : () => _runAction(
+                              'llama_tier2',
+                              (_) async {
+                                await LlamaJaKoEngine.instance
+                                    .deleteModel(LlamaTier.tier2);
+                                await ComicDetectorEngine.instance.deleteModel();
+                                await MangaOcrNarEngine.instance.deleteModel();
+                                await Settings.autoTranslate.setValue(false);
+                              },
+                            ),
+                    child: const Text(
+                      '삭제',
+                      style: TextStyle(color: Colors.redAccent, fontSize: 12),
+                    ),
+                  )
+                else
+                  FilledButton.tonal(
+                    onPressed: busy ? null : _runBundleInstall,
+                    child: const Text('설치', style: TextStyle(fontSize: 12)),
+                  ),
+              ],
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildAdditionalOcrRow({
-    required PpOcrSpec spec,
-    required String label,
-    required bool installed,
-    required bool isDark,
-    required Color accent,
-  }) {
-    final isBusy = _busy.contains(spec.id);
-    final disabled = isBusy || _bundleProgress != null;
-    final prog = _progress[spec.id];
-
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Row(
-            children: [
-              Expanded(
-                child: Row(
-                  children: [
-                    Text(
-                      '$label (${spec.sizeLabel})',
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    if (!_tier1Installed)
-                      _buildBadge('HY-MT 필요', Colors.amber.shade700, isDark)
-                    else if (installed)
-                      _buildBadge('사용 가능', Colors.teal, isDark),
-                  ],
-                ),
-              ),
-              if (isBusy)
-                const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              else if (installed)
-                TextButton(
-                  style: TextButton.styleFrom(
-                    foregroundColor: Colors.redAccent,
-                    visualDensity: VisualDensity.compact,
-                  ),
-                  onPressed: disabled
-                      ? null
-                      : () => _runAction(
-                            spec.id,
-                            (_) => PpOcrV5Engine.instance.deleteModel(spec),
-                          ),
-                  child: const Text('삭제', style: TextStyle(fontSize: 12)),
-                )
-              else
-                FilledButton.tonal(
-                  style: FilledButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                  ),
-                  onPressed: disabled ? null : () => _onAdditionalOcrInstallTap(spec),
-                  child: const Text('설치', style: TextStyle(fontSize: 12)),
-                ),
-            ],
-          ),
+  Widget _buildComponentChip(String label, bool ok, bool isDark, Color accent) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: ok
+            ? accent.withValues(alpha: isDark ? 0.16 : 0.10)
+            : (isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.05)),
+        borderRadius: BorderRadius.circular(5),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 10,
+          color: ok ? accent : (isDark ? Colors.white54 : Colors.black45),
+          fontWeight: ok ? FontWeight.w600 : FontWeight.normal,
         ),
-        if (isBusy && prog != null)
-          LinearProgressIndicator(value: prog > 0 ? prog : null),
-      ],
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Settings.themeWhat.value;
-    final accent = Settings.majorColor.value;
-    final subColor = isDark ? Colors.white60 : Colors.black54;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final major = Settings.majorColor.value;
+    final accent = isDark ? Color.lerp(major, Colors.white, 0.35)! : major;
 
-    final rec = TranslationModelCatalog.recommend(_capability);
-    final delta = TranslationModelCatalog.compareForDevice(rec.deviceClass);
-    final t1 = TranslationModelCatalog.tier1Profile;
-    final t2 = TranslationModelCatalog.tier2Profile;
-    final qualityPct =
-        t2.chrfPp > 0 ? ((delta.chrfPpDiff / t2.chrfPp) * 100).round() : 10;
-    final availableBackends = _capability?.availableBackends;
-
-    return ListView(
-      controller: widget.scrollController,
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-      children: [
-        Center(
-          child: Container(
-            width: 38,
-            height: 4,
-            margin: const EdgeInsets.only(bottom: 12),
-            decoration: BoxDecoration(
-              color: isDark ? Colors.white24 : Colors.black26,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-        ),
-        const Text(
-          '온디바이스 번역 모델 관리',
-          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 10),
-        if (_showTelemetryOptInStep) _buildTelemetryOptInCard(isDark, accent),
-        _buildHeaderBanner(rec, isDark, accent),
-        _buildBundleProgressBanner(isDark, accent),
-        const SizedBox(height: 14),
-        const Text(
-          '번역 모델 선택',
-          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 6),
-        _buildModelChoiceCard(
-          id: 'llama_tier1',
-          title: t1.displayName,
-          metaLine:
-              '일·영·중 지원 · ${TranslationModelCatalog.formatBytesMb(t1.sizeBytes)} · 평균 ${delta.hymtOutputTokPerSec.toStringAsFixed(0)} 토큰/초',
-          comparisonLine: '번역 품질 약 +$qualityPct% 더 자연스러움 (장문·문맥 우수)',
-          badge: rec.recommendedTier == LlamaTier.tier1 ? '내 기기 추천' : null,
-          installed: _tier1Installed,
-          onInstall: () => _runBundleInstall(LlamaTier.tier1),
-          onDelete: _onDeleteTier1Tap,
-        ),
-        _buildModelChoiceCard(
-          id: 'llama_tier2',
-          title: t2.displayName,
-          metaLine:
-              '일본어 전용 · ${TranslationModelCatalog.formatBytesMb(t2.sizeBytes)} · 평균 ${delta.qwenOutputTokPerSec.toStringAsFixed(0)} 토큰/초',
-          comparisonLine:
-              '출력 +${delta.outputTokPerSecDiff.toStringAsFixed(0)} 토큰/초 (약 ${delta.speedRatio.toStringAsFixed(1)}배 빠름)',
-          badge: rec.recommendedTier == LlamaTier.tier2 ? '내 기기 추천' : '일본어 전용',
-          badgeColor:
-              rec.recommendedTier == LlamaTier.tier2 ? accent : Colors.blueGrey,
-          installed: _tier2Installed,
-          onInstall: () => _runBundleInstall(LlamaTier.tier2),
-          onDelete: () => _runAction(
-            'llama_tier2',
-            (_) => LlamaJaKoEngine.instance.deleteModel(LlamaTier.tier2),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.only(left: 2, bottom: 12),
-          child: Text(
-            '설치 시 말풍선 인식과 일본어 읽기가 자동으로 함께 설치돼요.',
-            style: TextStyle(fontSize: 11.5, color: subColor),
-          ),
-        ),
-        const Text(
-          '추가 언어 읽기 (선택)',
-          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 6),
-        Container(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-          decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF22222A) : Colors.grey.shade100,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    return SafeArea(
+      child: ListView(
+        controller: widget.scrollController,
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  Icon(
-                    Icons.info_outline,
-                    size: 14,
-                    color: isDark ? Colors.amberAccent : Colors.amber.shade900,
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      '영어·중국어 번역은 고품질 번역 (HY-MT)에서만 지원돼요.',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: isDark ? Colors.amber.shade100 : Colors.amber.shade900,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              _buildAdditionalOcrRow(
-                spec: PpOcrSpec.en,
-                label: '영어 OCR',
-                installed: _enOcrInstalled,
-                isDark: isDark,
-                accent: accent,
-              ),
-              Divider(
-                height: 8,
-                color: isDark ? Colors.white10 : Colors.black12,
-              ),
-              _buildAdditionalOcrRow(
-                spec: PpOcrSpec.zh,
-                label: '중국어 OCR',
-                installed: _zhOcrInstalled,
-                isDark: isDark,
-                accent: accent,
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 8),
-        Theme(
-          data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-          child: ExpansionTile(
-            tilePadding: EdgeInsets.zero,
-            childrenPadding: const EdgeInsets.only(top: 6),
-            title: Text(
-              '고급 설정 및 상세 비교',
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: subColor,
-              ),
-            ),
-            children: [
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (_capability != null) ...[
-                      Text(
-                        _capability!.diagnosticsSummary,
-                        style: TextStyle(fontSize: 11, color: subColor),
-                      ),
-                      const SizedBox(height: 10),
-                    ],
-                    ModelComparisonCard(
-                      deviceClass: rec.deviceClass,
-                      recommendedTier: rec.recommendedTier,
-                      isDark: isDark,
-                      accent: accent,
-                      measuredResults: _measuredBenchmarks,
-                    ),
-                    if (_tier1Installed && _tier2Installed) ...[
-                      const SizedBox(height: 12),
-                      const Text(
-                        '기본 일본어 번역 모델',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                      ),
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 6,
-                        children: [
-                          ChoiceChip(
-                            label: const Text('HY-MT (품질)', style: TextStyle(fontSize: 11.5)),
-                            selected: _tierOverride != LlamaTier.tier2,
-                            visualDensity: VisualDensity.compact,
-                            onSelected: (_) => _setTierOverride(LlamaTier.tier1),
-                          ),
-                          ChoiceChip(
-                            label: const Text('Qwen3 (속도)', style: TextStyle(fontSize: 11.5)),
-                            selected: _tierOverride == LlamaTier.tier2,
-                            visualDensity: VisualDensity.compact,
-                            onSelected: (_) => _setTierOverride(LlamaTier.tier2),
-                          ),
-                        ],
-                      ),
-                    ],
-                    const SizedBox(height: 12),
-                    const Text(
-                      '추론 가속기',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                    ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      children: [
-                        for (final b in const [
-                          (LlamaBackend.auto, '자동 (권장)'),
-                          (LlamaBackend.htp, 'NPU (HTP)'),
-                          (LlamaBackend.vulkan, 'GPU (Vulkan)'),
-                          (LlamaBackend.cpu, 'CPU 전용'),
-                        ])
-                          ChoiceChip(
-                            label: Text(b.$2, style: const TextStyle(fontSize: 11.5)),
-                            selected: _backendOverride == b.$1,
-                            visualDensity: VisualDensity.compact,
-                            onSelected: (b.$1 == LlamaBackend.auto ||
-                                    b.$1 == LlamaBackend.cpu ||
-                                    availableBackends == null ||
-                                    availableBackends.contains(b.$1))
-                                ? (_) => _setBackend(b.$1)
-                                : null,
-                          ),
-                      ],
-                    ),
-                    if (_hasAnyLlm) ...[
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        children: [
-                          OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                            ),
-                            icon: _benchmarkRunning
-                                ? const SizedBox(
-                                    width: 13,
-                                    height: 13,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
-                                  )
-                                : const Icon(Icons.speed, size: 15),
-                            label: Text(
-                              _benchmarkRunning ? '측정 중...' : '내 기기 속도 측정',
-                              style: const TextStyle(fontSize: 11.5),
-                            ),
-                            onPressed: _benchmarkRunning ? null : _runLiveBenchmark,
-                          ),
-                          OutlinedButton(
-                            style: OutlinedButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                            ),
-                            onPressed: _verifySha256,
-                            child: const Text(
-                              '파일 무결성 확인',
-                              style: TextStyle(fontSize: 11.5),
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (_shaVerifyMessage != null) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          _shaVerifyMessage!,
-                          style: TextStyle(fontSize: 11, color: subColor),
-                        ),
-                      ],
-                    ],
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            '기본 팩: 말풍선 인식(11.1 MB) · 일본어 OCR(30 MB)',
-                            style: TextStyle(fontSize: 11.5, color: subColor),
-                          ),
-                        ),
-                        if (_detInstalled)
-                          TextButton(
-                            style: TextButton.styleFrom(
-                              foregroundColor: Colors.redAccent,
-                              visualDensity: VisualDensity.compact,
-                            ),
-                            onPressed: _onDeleteDetectorTap,
-                            child: const Text('인식기 삭제', style: TextStyle(fontSize: 11.5)),
-                          ),
-                      ],
-                    ),
-                  ],
+              const Expanded(
+                child: Text(
+                  '온디바이스 번역 모델 관리',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                 ),
               ),
+              IconButton(
+                icon: const Icon(Icons.close, size: 20),
+                onPressed: () => Navigator.of(context).pop(),
+              ),
             ],
           ),
-        ),
-      ],
+          const SizedBox(height: 6),
+          _buildOnboardingOrStatusBanner(isDark, accent),
+          _buildBundleProgressBanner(isDark, accent),
+          const SizedBox(height: 14),
+          const Text(
+            '설치 구성',
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 6),
+          _buildSingleModelCard(isDark, accent),
+        ],
+      ),
     );
   }
 }

@@ -58,6 +58,10 @@ pub(crate) trait LlamaModelInstance: Send {
     fn token_to_piece_bytes(&self, token: i32) -> Result<Vec<u8>, String>;
     fn eos_token(&self) -> i32;
     fn is_eog(&self, token: i32) -> bool;
+    fn n_vocab(&self) -> i32 {
+        0
+    }
+    fn set_banned_tokens(&mut self, _token_ids: &[i32]) {}
     fn kv_clear(&mut self, pos_min: i32) -> Result<(), String>;
     fn decode(&mut self, tokens: &[i32], pos_start: i32, logits_last_only: bool) -> Result<bool, String>;
     fn sample_greedy(&mut self, recent_tokens: &[i32], repeat_penalty: f32) -> Result<i32, String>;
@@ -84,6 +88,8 @@ struct NativeShimLibrary {
     token_to_piece_fn: ShimTokenToPieceFn,
     eos_token_fn: Option<ShimTokenQueryFn>,
     is_eog_fn: Option<ShimIsEogFn>,
+    n_vocab_fn: Option<ShimTokenQueryFn>,
+    set_banned_tokens_fn: Option<ShimSetBannedTokensFn>,
     kv_clear_fn: ShimKvClearFn,
     decode_fn: ShimDecodeFn,
     sample_greedy_fn: ShimSampleGreedyFn,
@@ -118,6 +124,7 @@ type ShimIsEogFn = unsafe extern "C" fn(*mut c_void, i32) -> i32;
 type ShimKvClearFn = unsafe extern "C" fn(*mut c_void, i32) -> i32;
 type ShimDecodeFn = unsafe extern "C" fn(*mut c_void, *const i32, i32, i32, i32) -> i32;
 type ShimSampleGreedyFn = unsafe extern "C" fn(*mut c_void, *const i32, i32, f32) -> i32;
+type ShimSetBannedTokensFn = unsafe extern "C" fn(*mut c_void, *const i32, i32) -> i32;
 
 static NATIVE_SHIM: OnceLock<Result<NativeShimLibrary, String>> = OnceLock::new();
 
@@ -214,6 +221,8 @@ fn ensure_native_shim_loaded(model_dir: Option<&Path>) -> Result<&'static Native
             token_to_piece_fn,
             eos_token_fn,
             is_eog_fn,
+            n_vocab_fn,
+            set_banned_tokens_fn,
             kv_clear_fn,
             decode_fn,
             sample_greedy_fn,
@@ -266,6 +275,14 @@ fn ensure_native_shim_loaded(model_dir: Option<&Path>) -> Result<&'static Native
                 .get::<ShimIsEogFn>(b"violet_llama_is_eog\0")
                 .ok()
                 .map(|s| *s);
+            let n_vocab_fn: Option<ShimTokenQueryFn> = shim_lib
+                .get::<ShimTokenQueryFn>(b"violet_llama_n_vocab\0")
+                .ok()
+                .map(|s| *s);
+            let set_banned_tokens_fn: Option<ShimSetBannedTokensFn> = shim_lib
+                .get::<ShimSetBannedTokensFn>(b"violet_llama_set_banned_tokens\0")
+                .ok()
+                .map(|s| *s);
             let kv_clear_fn: ShimKvClearFn = *shim_lib
                 .get::<ShimKvClearFn>(b"violet_llama_kv_clear\0")
                 .map_err(|e| format!("kv_clear 심볼 오류: {e}"))?;
@@ -284,6 +301,8 @@ fn ensure_native_shim_loaded(model_dir: Option<&Path>) -> Result<&'static Native
                 token_to_piece_fn,
                 eos_token_fn,
                 is_eog_fn,
+                n_vocab_fn,
+                set_banned_tokens_fn,
                 kv_clear_fn,
                 decode_fn,
                 sample_greedy_fn,
@@ -300,6 +319,8 @@ fn ensure_native_shim_loaded(model_dir: Option<&Path>) -> Result<&'static Native
             token_to_piece_fn,
             eos_token_fn,
             is_eog_fn,
+            n_vocab_fn,
+            set_banned_tokens_fn,
             kv_clear_fn,
             decode_fn,
             sample_greedy_fn,
@@ -426,6 +447,24 @@ impl LlamaModelInstance for NativeShimModel {
         match self.shim.is_eog_fn {
             Some(sym) => unsafe { sym(self.handle, token) != 0 },
             None => false,
+        }
+    }
+
+    fn n_vocab(&self) -> i32 {
+        match self.shim.n_vocab_fn {
+            Some(sym) => unsafe { sym(self.handle) },
+            None => 0,
+        }
+    }
+
+    fn set_banned_tokens(&mut self, token_ids: &[i32]) {
+        if let Some(sym) = self.shim.set_banned_tokens_fn {
+            let ptr = if token_ids.is_empty() {
+                std::ptr::null()
+            } else {
+                token_ids.as_ptr()
+            };
+            unsafe { sym(self.handle, ptr, token_ids.len() as i32) };
         }
     }
 
@@ -1164,10 +1203,39 @@ pub fn parse_batch_lines_flexible(raw_output: &str, expected_count: usize) -> Ve
     parsed
 }
 
+fn is_japanese_kana_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{3040}'..='\u{309F}' | '\u{30A1}'..='\u{30FA}' | '\u{30FC}'..='\u{30FF}'
+    )
+}
+
 fn count_japanese_kana(s: &str) -> usize {
-    s.chars()
-        .filter(|&c| ('\u{3040}'..='\u{309F}').contains(&c) || ('\u{30A0}'..='\u{30FF}').contains(&c))
-        .count()
+    s.chars().filter(|&c| is_japanese_kana_char(c)).count()
+}
+
+/// 모델 vocab에서 유효한 UTF-8 일본어 가나(히라가나·가타카나) 토큰 ID를 수집합니다.
+/// 불완전한 멀티바이트 바이트 조각, 특수/EOS 토큰, CJK 구두점·가운뎃점(・)은 제외합니다.
+fn collect_japanese_kana_token_ids(backend: &dyn LlamaModelInstance) -> Vec<i32> {
+    let n_vocab = backend.n_vocab();
+    if n_vocab <= 0 {
+        return Vec::new();
+    }
+    let eos = backend.eos_token();
+    let mut ids = Vec::new();
+    for tid in 0..n_vocab {
+        if tid == eos || backend.is_eog(tid) {
+            continue;
+        }
+        if let Ok(bytes) = backend.token_to_piece_bytes(tid) {
+            if let Ok(piece) = std::str::from_utf8(&bytes) {
+                if piece.chars().any(is_japanese_kana_char) {
+                    ids.push(tid);
+                }
+            }
+        }
+    }
+    ids
 }
 
 fn is_collapsed_repetition(s: &str) -> bool {
@@ -1207,7 +1275,7 @@ pub fn find_indices_needing_recovery(
             bad.insert(i);
             continue;
         }
-        if count_japanese_kana(t) >= 3 && count_japanese_kana(&sources[i]) > 0 {
+        if count_japanese_kana(t) >= 1 && count_japanese_kana(&sources[i]) > 0 {
             bad.insert(i);
             continue;
         }
@@ -1565,7 +1633,7 @@ fn execute_batch_locked(
     if need_reload {
         // 단일 모델 상주 원칙: 기존 세션 완전 해제 후 로드
         *session_guard = None;
-        let (inst, _cg) = match load_model_with_fallback(
+        let (mut inst, _cg) = match load_model_with_fallback(
             loader,
             &model_path,
             model_dir,
@@ -1588,6 +1656,11 @@ fn execute_batch_locked(
                 };
             }
         };
+
+        let kana_token_ids = collect_japanese_kana_token_ids(inst.as_ref());
+        if !kana_token_ids.is_empty() {
+            inst.set_banned_tokens(&kana_token_ids);
+        }
 
         *session_guard = Some(LlamaSessionState {
             model_path: model_path.clone(),
@@ -1740,8 +1813,15 @@ fn execute_batch_locked(
                 }
                 let recovered_text = clean_single_line_output(&single_raw, spec.compact_delimiter);
                 if !recovered_text.is_empty() {
-                    parsed[local_idx] = Some(recovered_text);
-                    recovered_indices.push(chunk_indices[local_idx] as u32);
+                    let rec_kana = count_japanese_kana(&recovered_text);
+                    let prev_kana = parsed[local_idx]
+                        .as_deref()
+                        .map(count_japanese_kana)
+                        .unwrap_or(usize::MAX);
+                    if parsed[local_idx].is_none() || rec_kana == 0 || rec_kana < prev_kana {
+                        parsed[local_idx] = Some(recovered_text);
+                        recovered_indices.push(chunk_indices[local_idx] as u32);
+                    }
                 }
             }
         }
@@ -2262,5 +2342,69 @@ mod tests {
             &["opencl".to_string()],
             &base
         ));
+    }
+
+    struct VocabTestModel {
+        pieces: Vec<Vec<u8>>,
+    }
+
+    impl LlamaModelInstance for VocabTestModel {
+        fn active_backend(&self) -> &str {
+            "cpu"
+        }
+        fn offloaded_layers(&self) -> i32 {
+            0
+        }
+        fn set_abort_flag(&mut self, _abort_flag: Option<&AtomicI32>) {}
+        fn tokenize(&self, _text: &str, _a: bool, _p: bool) -> Result<Vec<i32>, String> {
+            Ok(Vec::new())
+        }
+        fn token_to_piece_bytes(&self, token: i32) -> Result<Vec<u8>, String> {
+            Ok(self.pieces.get(token as usize).cloned().unwrap_or_default())
+        }
+        fn eos_token(&self) -> i32 {
+            0
+        }
+        fn is_eog(&self, token: i32) -> bool {
+            token == 0
+        }
+        fn n_vocab(&self) -> i32 {
+            self.pieces.len() as i32
+        }
+        fn kv_clear(&mut self, _pos_min: i32) -> Result<(), String> {
+            Ok(())
+        }
+        fn decode(&mut self, _tokens: &[i32], _pos_start: i32, _logits_last_only: bool) -> Result<bool, String> {
+            Ok(true)
+        }
+        fn sample_greedy(&mut self, _recent_tokens: &[i32], _repeat_penalty: f32) -> Result<i32, String> {
+            Ok(0)
+        }
+    }
+
+    #[test]
+    fn test_kana_suppression_collects_valid_kana_tokens_and_catches_short_leaks() {
+        let model = VocabTestModel {
+            pieces: vec![
+                b"<\xE3\x81\x82eos>".to_vec(),   // 0: EOS (excluded even if kana inside)
+                "안녕".as_bytes().to_vec(),         // 1: Korean (allowed)
+                "おい".as_bytes().to_vec(),         // 2: Hiragana (banned)
+                "ッ".as_bytes().to_vec(),           // 3: Katakana (banned)
+                "・".as_bytes().to_vec(),           // 4: Middle dot U+30FB (allowed)
+                vec![0xE3, 0x81],                   // 5: Incomplete UTF-8 byte piece (allowed)
+                "ありがとう".as_bytes().to_vec(), // 6: Hiragana (banned)
+            ],
+        };
+        let banned = collect_japanese_kana_token_ids(&model);
+        assert_eq!(banned, vec![2, 3, 6]);
+
+        // Even 2-kana leak ("おい！ 거기까지는…") triggers recovery when source has kana
+        let sources = vec!["おい！そこはっ…".to_string(), "んっ♥".to_string()];
+        let parsed = vec![
+            Some("おい！ 거기까지는…".to_string()),
+            Some("응".to_string()),
+        ];
+        let bad = find_indices_needing_recovery(&sources, &parsed);
+        assert_eq!(bad, vec![0]);
     }
 }

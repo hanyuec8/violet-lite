@@ -439,6 +439,7 @@ class __ArtistsArticleTabListState extends State<_ArtistsArticleTabList>
               title: e.title(),
               usableTabList: articleList,
               language: e.language(),
+              articleClass: e.articleClass(),
             ),
             child: const ViewerPage(),
           );

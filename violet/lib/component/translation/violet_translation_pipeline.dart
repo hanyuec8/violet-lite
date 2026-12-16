@@ -39,6 +39,35 @@ String? resolveArticleTranslationLanguage(String? rawLanguage) {
   return null;
 }
 
+enum TranslationDetectionMode { bubbleOnly, includeTextFree }
+
+/// 작품 타입(`Class`)에 따라 말풍선 내부(`text_bubble`)만 번역할지,
+/// 말풍선 밖 텍스트(`text_free`)까지 포함해 번역할지 결정합니다.
+/// - `artistcg`, `artist_cg`, `gamecg`, `game_cg`, `imageset`: 말풍선 밖 CG 텍스트 포함
+/// - `doujinshi`, `manga` 및 타입 미상/기타: 말풍선 내부만 번역
+TranslationDetectionMode resolveTranslationDetectionMode(String? rawClass) {
+  final norm = (rawClass ?? '').trim().toLowerCase().replaceAll(' ', '_');
+  switch (norm) {
+    case 'artistcg':
+    case 'artist_cg':
+    case 'gamecg':
+    case 'game_cg':
+    case 'imageset':
+    case 'image_set':
+      return TranslationDetectionMode.includeTextFree;
+    default:
+      return TranslationDetectionMode.bubbleOnly;
+  }
+}
+
+String buildTranslationPipelineCacheKey(
+  String language,
+  String cacheKey, {
+  bool bubbleOnly = false,
+}) {
+  return '$language::${bubbleOnly ? "bubble" : "all"}::$cacheKey';
+}
+
 enum BubbleVisualStyle { whiteBubble, darkBubble, floatingCg }
 
 class LabBubbleResult {
@@ -208,19 +237,35 @@ class PipelineService {
   static const int _maxCacheEntries = 8;
   final LinkedHashMap<String, LabPageReport> _pageCache = LinkedHashMap();
   final Map<String, ({Future<LabPageReport> future, LlamaRequestPriority priority})> _inFlight = {};
+  final Map<String, List<void Function(LabPageReport)>> _progressListeners = {};
   Future<void> _activeForeground = Future.value();
   Future<void> _foregroundSerialChain = Future.value();
   Future<void> _activePrefetchCpuOp = Future.value();
   int _prefetchEpoch = 0;
   int _activeForegroundCount = 0;
 
-  String _makeCacheKey(String language, String cacheKey) => '$language::$cacheKey';
+  String _makeCacheKey(
+    String language,
+    String cacheKey, {
+    bool bubbleOnly = false,
+  }) =>
+      buildTranslationPipelineCacheKey(
+        language,
+        cacheKey,
+        bubbleOnly: bubbleOnly,
+      );
 
-  bool isCached(String language, String cacheKey) =>
-      _pageCache.containsKey(_makeCacheKey(language, cacheKey));
+  bool isCached(String language, String cacheKey, {bool bubbleOnly = false}) =>
+      _pageCache.containsKey(
+        _makeCacheKey(language, cacheKey, bubbleOnly: bubbleOnly),
+      );
 
-  LabPageReport? getCached(String language, String cacheKey) =>
-      _pageCache[_makeCacheKey(language, cacheKey)];
+  LabPageReport? getCached(
+    String language,
+    String cacheKey, {
+    bool bubbleOnly = false,
+  }) =>
+      _pageCache[_makeCacheKey(language, cacheKey, bubbleOnly: bubbleOnly)];
 
   void clearCache() {
     _prefetchEpoch++;
@@ -351,8 +396,9 @@ class PipelineService {
     required Uint8List imageBytes,
     required String language,
     required String cacheKey,
+    bool bubbleOnly = false,
   }) async {
-    final fullKey = _makeCacheKey(language, cacheKey);
+    final fullKey = _makeCacheKey(language, cacheKey, bubbleOnly: bubbleOnly);
     if (_activeForegroundCount > 0 ||
         _pageCache.containsKey(fullKey) ||
         _inFlight.containsKey(fullKey)) {
@@ -373,6 +419,7 @@ class PipelineService {
         language: language,
         fullKey: fullKey,
         priority: LlamaRequestPriority.prefetch,
+        bubbleOnly: bubbleOnly,
         prefetchEpoch: epoch,
       );
     } catch (_) {}
@@ -383,11 +430,12 @@ class PipelineService {
     required String language,
     String? cacheKey,
     bool forceRefresh = false,
+    bool bubbleOnly = false,
     void Function(LabPageReport partialReport)? onProgress,
   }) {
-    // 포그라운드 진입 즉시 진행 중인 백그라운드 프리패치를 무효화해 ORT/CPU 경합 차단
-    _prefetchEpoch++;
     if (cacheKey == null) {
+      // 포그라운드 진입 즉시 진행 중인 백그라운드 프리패치를 무효화해 ORT/CPU 경합 차단
+      _prefetchEpoch++;
       _activeForegroundCount++;
       final prev = _foregroundSerialChain;
       final f = prev.then(
@@ -395,6 +443,7 @@ class PipelineService {
           imageBytes: imageBytes,
           language: language,
           priority: LlamaRequestPriority.foreground,
+          bubbleOnly: bubbleOnly,
           onProgress: onProgress,
         ),
       ).whenComplete(() {
@@ -404,16 +453,44 @@ class PipelineService {
       _activeForeground = _foregroundSerialChain;
       return f;
     }
-    final fullKey = _makeCacheKey(language, cacheKey);
+    final fullKey = _makeCacheKey(language, cacheKey, bubbleOnly: bubbleOnly);
     if (!forceRefresh) {
       final cached = _pageCache.remove(fullKey);
       if (cached != null) {
         _pageCache[fullKey] = cached;
         return Future.value(cached);
       }
+      // 동일 페이지가 이미 백그라운드 프리패치 중이고 다른 포그라운드 작업이 없다면
+      // 진행 중인 연산을 파기하지 않고 합류(스트리밍 리스너만 연결)해 잔여 대기시간 단축
+      final existing = _inFlight[fullKey];
+      if (existing != null &&
+          existing.priority == LlamaRequestPriority.prefetch &&
+          _activeForegroundCount == 0) {
+        if (onProgress != null) {
+          (_progressListeners[fullKey] ??= []).add(onProgress);
+        }
+        return existing.future.catchError((Object err) {
+          if (err is PrefetchPreemptedException) {
+            if (identical(_inFlight[fullKey]?.future, existing.future)) {
+              _inFlight.remove(fullKey);
+            }
+            return processBytes(
+              imageBytes: imageBytes,
+              language: language,
+              cacheKey: cacheKey,
+              forceRefresh: forceRefresh,
+              bubbleOnly: bubbleOnly,
+              onProgress: onProgress,
+            );
+          }
+          throw err;
+        });
+      }
     } else {
       _pageCache.remove(fullKey);
     }
+    // 다른 페이지 요청이므로 진행 중인 백그라운드 프리패치를 무효화해 ORT/CPU 경합 차단
+    _prefetchEpoch++;
     _activeForegroundCount++;
     final prev = _foregroundSerialChain;
     final future = prev.then(
@@ -422,6 +499,7 @@ class PipelineService {
         language: language,
         fullKey: fullKey,
         priority: LlamaRequestPriority.foreground,
+        bubbleOnly: bubbleOnly,
         onProgress: onProgress,
       ),
     ).whenComplete(() {
@@ -437,6 +515,7 @@ class PipelineService {
     required String language,
     required String fullKey,
     required LlamaRequestPriority priority,
+    required bool bubbleOnly,
     int? prefetchEpoch,
     void Function(LabPageReport partialReport)? onProgress,
   }) {
@@ -449,13 +528,23 @@ class PipelineService {
         return existing.future;
       }
     }
+    if (onProgress != null) {
+      (_progressListeners[fullKey] ??= []).add(onProgress);
+    }
     late final Future<LabPageReport> future;
     future = _runPipeline(
       imageBytes: imageBytes,
       language: language,
       priority: priority,
+      bubbleOnly: bubbleOnly,
       prefetchEpoch: prefetchEpoch,
-      onProgress: onProgress,
+      onProgress: (partial) {
+        final listeners = _progressListeners[fullKey];
+        if (listeners == null) return;
+        for (final cb in List.of(listeners)) {
+          cb(partial);
+        }
+      },
     ).then((report) {
       _pageCache.remove(fullKey);
       _pageCache[fullKey] = report;
@@ -464,6 +553,7 @@ class PipelineService {
       }
       return report;
     }).whenComplete(() {
+      _progressListeners.remove(fullKey);
       if (identical(_inFlight[fullKey]?.future, future)) {
         _inFlight.remove(fullKey);
       }
@@ -476,6 +566,7 @@ class PipelineService {
     required Uint8List imageBytes,
     required String language,
     LlamaRequestPriority priority = LlamaRequestPriority.foreground,
+    bool bubbleOnly = false,
     int? prefetchEpoch,
     void Function(LabPageReport partialReport)? onProgress,
   }) async {
@@ -531,6 +622,7 @@ class PipelineService {
           targetWidth: procW,
           targetHeight: procH,
           language: language,
+          textFreeThreshold: bubbleOnly ? 1.01 : 0.55,
         ),
       );
       detWatch.stop();
@@ -1584,6 +1676,38 @@ class JaTranslationBatchOutcome {
   });
 }
 
+List<String> splitJapaneseClauses(String raw) {
+  final trimmed = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+  if (trimmed.isEmpty) return const [];
+
+  final clauses = <String>[];
+  final punctEndRe = RegExp(r'[。！？!?]+[…〜～♡♥♪]*');
+  var start = 0;
+  for (final m in punctEndRe.allMatches(trimmed)) {
+    final seg = trimmed.substring(start, m.end).trim();
+    if (seg.isNotEmpty) {
+      clauses.add(seg);
+    }
+    start = m.end;
+  }
+  final tail = trimmed.substring(start).trim();
+  if (tail.isNotEmpty) {
+    clauses.add(tail);
+  }
+
+  if (clauses.length <= 1 && trimmed.contains(' ')) {
+    final spaceParts = trimmed
+        .split(' ')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    if (spaceParts.length >= 2) {
+      return spaceParts;
+    }
+  }
+  return clauses;
+}
+
 class JaTranslationRouter {
   final List<RustDictPreprocessItem> Function(List<String> texts) rustBatchPreprocess;
   final String Function(String translatedKo, String originalJa) polishKorean;
@@ -1660,6 +1784,7 @@ class JaTranslationRouter {
   Future<JaTranslationBatchOutcome> translateJaBatch(
     List<String> rawTexts, {
     LlamaRequestPriority priority = LlamaRequestPriority.foreground,
+    bool allowClauseSplit = true,
   }) async {
     if (rawTexts.isEmpty) {
       return const JaTranslationBatchOutcome(translations: [], engines: []);
@@ -1674,6 +1799,9 @@ class JaTranslationRouter {
     final rustItems = rustBatchPreprocess(rawTexts);
     final needNmtIndices = <int>[];
     final needNmtTexts = <String>[];
+    final needNmtClauseSlots = <({int bubbleIdx, int clauseIdx})>[];
+    final splitClausesByBubble = <int, List<String>>{};
+    final resolvedClausesByBubble = <int, List<String?>>{};
     final resolvedTexts = List<String>.filled(rawTexts.length, '');
     final txEngines = List<String>.filled(rawTexts.length, '');
     var fastPathHits = 0;
@@ -1713,7 +1841,80 @@ class JaTranslationRouter {
         continue;
       }
 
+      // 추론 전 선행 절 분할: 감탄사+후속절 복합 발화(예: おい！そこはっ…)에서
+      // 앞 절이 Fast-Path/사전/캐시에 해당하면 0ms 선확정하고 미해결 절만 NPU/CPU 배치에 태웁니다.
+      if (allowClauseSplit) {
+        final clauses = splitJapaneseClauses(item.normalizedSource);
+        if (clauses.length >= 2) {
+          final clauseItems = rustBatchPreprocess(clauses);
+          final clauseResolved = List<String?>.filled(clauses.length, null);
+          var hitAnyClause = false;
+          var cacheHitInClauses = 0;
+          var fastHitInClauses = 0;
+          final unresolvedClauseIndices = <int>[];
+
+          for (var cIdx = 0; cIdx < clauses.length; cIdx++) {
+            final cPre = cIdx < clauseItems.length ? clauseItems[cIdx] : null;
+            if (cPre != null && cPre.isResolvedByDictionary) {
+              clauseResolved[cIdx] = cPre.translatedText;
+              hitAnyClause = true;
+              fastHitInClauses++;
+              continue;
+            }
+            final normC = cPre?.normalizedSource ?? clauses[cIdx];
+            final cFast = JaDictFastPath.lookup(normC) ??
+                JaDictFastPath.lookup(clauses[cIdx]);
+            if (cFast != null) {
+              clauseResolved[cIdx] = cFast;
+              hitAnyClause = true;
+              fastHitInClauses++;
+              continue;
+            }
+            final cCache = shortCache?.lookup(normC) ??
+                shortCache?.lookup(clauses[cIdx]);
+            if (cCache != null) {
+              clauseResolved[cIdx] = cCache;
+              hitAnyClause = true;
+              cacheHitInClauses++;
+              continue;
+            }
+            unresolvedClauseIndices.add(cIdx);
+          }
+
+          if (hitAnyClause) {
+            fastPathHits += fastHitInClauses;
+            shortCacheHits += cacheHitInClauses;
+            if (unresolvedClauseIndices.isEmpty) {
+              final joined = polishKorean(
+                [for (final part in clauseResolved) if (part != null) part]
+                    .join(' ')
+                    .trim(),
+                rawTexts[i],
+              );
+              resolvedTexts[i] = joined;
+              txEngines[i] = fastHitInClauses >= cacheHitInClauses
+                  ? 'Rust Dict Fast-Path (0ms)'
+                  : 'Short Cache (0ms)';
+              continue;
+            }
+
+            splitClausesByBubble[i] = clauses;
+            resolvedClausesByBubble[i] = clauseResolved;
+            for (final cIdx in unresolvedClauseIndices) {
+              final cNorm = cIdx < clauseItems.length
+                  ? clauseItems[cIdx].normalizedSource
+                  : clauses[cIdx];
+              needNmtIndices.add(i);
+              needNmtClauseSlots.add((bubbleIdx: i, clauseIdx: cIdx));
+              needNmtTexts.add(cNorm);
+            }
+            continue;
+          }
+        }
+      }
+
       needNmtIndices.add(i);
+      needNmtClauseSlots.add((bubbleIdx: i, clauseIdx: -1));
       needNmtTexts.add(item.normalizedSource);
     }
 
@@ -1779,21 +1980,70 @@ class JaTranslationRouter {
         usedEngineLabel = 'NLLB-200 INT8 (Rust)';
       }
 
-      for (var j = 0; j < needNmtIndices.length; j++) {
-        final idx = needNmtIndices[j];
+      for (var j = 0; j < needNmtClauseSlots.length; j++) {
+        final slot = needNmtClauseSlots[j];
+        final idx = slot.bubbleIdx;
         if (nmtOut != null && j < nmtOut.length) {
-          final polished = polishKorean(nmtOut[j], rawTexts[idx]);
-          resolvedTexts[idx] = polished;
-          txEngines[idx] = usedEngineLabel;
-          shortCache?.put(needNmtTexts[j], polished);
-        } else {
+          final srcClause = needNmtTexts[j];
+          var polished = polishKorean(nmtOut[j], srcClause);
+          if (allowClauseSplit &&
+              slot.clauseIdx < 0 &&
+              JaShortUtteranceCache.hasUnresolvedJapaneseKana(polished)) {
+            final clauses = splitJapaneseClauses(needNmtTexts[j]);
+            if (clauses.length >= 2) {
+              try {
+                final splitOutcome = await translateJaBatch(
+                  clauses,
+                  priority: priority,
+                  allowClauseSplit: false,
+                );
+                final joined = polishKorean(
+                  splitOutcome.translations.join(' ').trim(),
+                  rawTexts[idx],
+                );
+                if (joined.isNotEmpty &&
+                    JaShortUtteranceCache.countJapaneseKana(joined) <
+                        JaShortUtteranceCache.countJapaneseKana(polished)) {
+                  polished = joined;
+                }
+              } catch (_) {}
+            }
+          }
+          if (slot.clauseIdx >= 0) {
+            resolvedClausesByBubble[idx]![slot.clauseIdx] = polished;
+            shortCache?.put(srcClause, polished);
+          } else {
+            resolvedTexts[idx] = polished;
+            txEngines[idx] = usedEngineLabel;
+            shortCache?.put(srcClause, polished);
+          }
+        } else if (slot.clauseIdx < 0) {
           resolvedTexts[idx] = rawTexts[idx];
           txEngines[idx] = '모델 미설치';
         }
       }
-      if (shortCache != null) {
-        unawaited(shortCache!.persistIfDirty());
+
+      for (final entry in resolvedClausesByBubble.entries) {
+        final idx = entry.key;
+        final parts = entry.value;
+        final origClauses = splitClausesByBubble[idx]!;
+        final combined = [
+          for (var c = 0; c < parts.length; c++) parts[c] ?? origClauses[c],
+        ].join(' ').trim();
+        final joined = polishKorean(combined, rawTexts[idx]);
+        resolvedTexts[idx] = joined;
+        txEngines[idx] = nmtOut != null ? usedEngineLabel : '모델 미설치';
+        if (nmtOut != null) {
+          final fullSrc = idx < rustItems.length
+              ? rustItems[idx].normalizedSource
+              : rawTexts[idx];
+          shortCache?.put(fullSrc, joined);
+        }
       }
+    }
+
+    if (shortCache != null) {
+      unawaited(shortCache!.persistIfDirty());
     }
 
     return JaTranslationBatchOutcome(

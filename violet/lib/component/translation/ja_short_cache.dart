@@ -41,6 +41,7 @@ class JaShortUtteranceCache {
   bool _loaded = false;
   bool _dirty = false;
   int _hits = 0;
+  Future<void>? _activePersist;
 
   int get size => _lru.length;
   int get hits => _hits;
@@ -61,11 +62,24 @@ class JaShortUtteranceCache {
   static final RegExp _repeatCharRe = RegExp(r'(.)\1{4,}');
   static final RegExp _repeatChunkRe = RegExp(r'(.{2,6})\1{3,}');
   static final RegExp _hanjaOrCjkRe = RegExp(r'[\u4E00-\u9FFF]');
+  static final RegExp _japaneseKanaRe =
+      RegExp(r'[\u3040-\u309F\u30A1-\u30FA\u30FC-\u30FF]');
 
-  /// 깨진 백엔드(예: Vulkan FP16 NaN)에서 생성된 반복/한자 폭주/치환문자 쓰레기 출력을 감지합니다.
+  static int countJapaneseKana(String text) =>
+      _japaneseKanaRe.allMatches(text).length;
+
+  static bool hasUnresolvedJapaneseKana(String text, {int minCount = 1}) =>
+      countJapaneseKana(text) >= minCount;
+
+  /// 깨진 백엔드(예: Vulkan FP16 NaN) 또는 미번역 일본어 가나 잔존/반복/한자 폭주 출력을 감지합니다.
   static bool isLikelyCorruptedTranslation(String rawJa, String translatedKo) {
     final ko = translatedKo.trim();
     if (ko.isEmpty || ko.contains('\uFFFD')) return true;
+    // 원문에 가나가 포함되지 않은 숫자/기호 등은 예외, 일반 대사에서는 1글자 가나 누출도 차단
+    if (countJapaneseKana(rawJa) > 0 && hasUnresolvedJapaneseKana(ko)) {
+      return true;
+    }
+    if (hasUnresolvedJapaneseKana(ko, minCount: 3)) return true;
     // 동일 문자 5회 이상 또는 2~6자 패턴 4회 이상 반복 (예: 酒酒酒酒酒, colcolcolcol, 蝴蝶蝴蝶蝴蝶蝴蝶)
     if (_repeatCharRe.hasMatch(ko) || _repeatChunkRe.hasMatch(ko)) return true;
     // 원문 대비 비정상적으로 긴 폭주 출력
@@ -90,6 +104,7 @@ class JaShortUtteranceCache {
       final decoded = jsonDecode(raw);
       if (decoded is Map<String, dynamic> && decoded['entries'] is Map) {
         final entries = decoded['entries'] as Map;
+        var scrubbed = false;
         entries.forEach((k, v) {
           final ks = k.toString();
           final vs = v.toString().trim();
@@ -99,10 +114,15 @@ class JaShortUtteranceCache {
               vs.isNotEmpty &&
               !isLikelyCorruptedTranslation(srcPart, vs)) {
             _lru[ks] = vs;
+          } else {
+            scrubbed = true;
           }
         });
         while (_lru.length > maxEntries) {
           _lru.remove(_lru.keys.first);
+        }
+        if (scrubbed) {
+          _dirty = true;
         }
       }
     } catch (_) {
@@ -120,6 +140,10 @@ class JaShortUtteranceCache {
     if (key == null) return null;
     final val = _lru.remove(key);
     if (val == null) return null;
+    if (isLikelyCorruptedTranslation(rawJa, val)) {
+      _dirty = true;
+      return null;
+    }
     _lru[key] = val; // refresh LRU recency
     _hits++;
     return val;
@@ -146,8 +170,23 @@ class JaShortUtteranceCache {
 
   /// Atomically persists the cache to disk if modified.
   Future<void> persistIfDirty() async {
+    if (_activePersist != null) {
+      await _activePersist;
+    }
     if (!_dirty) return;
     _dirty = false;
+    final op = _writeBackingFile();
+    _activePersist = op;
+    try {
+      await op;
+    } finally {
+      if (identical(_activePersist, op)) {
+        _activePersist = null;
+      }
+    }
+  }
+
+  Future<void> _writeBackingFile() async {
     try {
       if (_backingFile == null) {
         final dir = await getApplicationSupportDirectory();
