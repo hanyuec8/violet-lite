@@ -21,6 +21,16 @@ class PatchModel {
 
 final patches = [
   PatchModel(
+    dateTime: DateTime(2026, 12, 17),
+    version: '2.2.15 Patch',
+    contents: [
+      'Viewer: added on-device translation feature',
+    ],
+    contentsKorean: [
+      '온디바이스 번역기능 추가',
+    ],
+  ),
+  PatchModel(
     dateTime: DateTime(2026, 12, 15),
     version: '2.2.14 Patch',
     contents: [

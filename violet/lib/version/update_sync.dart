@@ -28,10 +28,10 @@ class UpdateSyncManager {
 
   static bool enableSensitiveUpdate = true;
 
-  // Current app version (v2.2.14-lite)
+  // Current app version (v2.2.15-lite)
   static const int majorVersion = 2;
   static const int minorVersion = 2;
-  static const int patchVersion = 14;
+  static const int patchVersion = 15;
 
   static String get currentVersion =>
       '$majorVersion.$minorVersion.$patchVersion';
