@@ -324,6 +324,8 @@ class _DownloadItemWidgetState extends State<DownloadItemWidget>
       User.getInstance().then((user) => user.insertUserLog(articleId, 0)),
     );
 
+    final qr = widget.item.toQueryResult();
+
     if (!mounted) return;
     await Navigator.push(
       context,
@@ -336,6 +338,8 @@ class _DownloadItemWidgetState extends State<DownloadItemWidget>
               useFileSystem: true,
               id: articleId,
               title: widget.item.displayTitle(),
+              language: qr?.language(),
+              articleClass: qr?.articleClass(),
             ),
             child: const ViewerPage(),
           );

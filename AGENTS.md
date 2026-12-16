@@ -52,3 +52,11 @@ Sisyphus나 oh-my-opencode 에이전트는 Co-author 로 절대 추가하지 않
    - 영문: `Search`, `Search & Filter`, `Search & Navigation`, `Dialogue Search`, `Bookmarks`, `Download`, `Viewer`, `UI`, `UI & UX`, `Performance & Stability`, `Optimization`, `Core`
 4. **GitHub Release 본문 호환성**: GitHub Release `body`는 `UpdateSyncManager.parseReleaseBody`가 마크다운 불릿(`- `)과 헤더(`# `)를 제거해 줄 단위로 파싱하므로, 각 변경점을 `- 카테고리: 변경 내용` 불릿 리스트로 작성하여 인앱 업데이트 다이얼로그와 `patchnote_data.dart`가 동일한 포맷을 유지하도록 한다.
 5. **사전 승인**: 릴리즈 반영 전 패치노트 초안을 사용자에게 먼저 공유하여 승인받은 뒤 반영한다.
+
+## Android Build & Packaging
+
+Android APK/AAB(`flutter build apk` / `flutter build appbundle`) 빌드 및 기기 설치 시 아래 검증을 반드시 수행한다.
+
+1. **Rust/Cargokit `PATH` 우선순위 지정**: 빌드 실행 전 `$env:PATH = "$env:USERPROFILE\.cargo\bin;" + $env:PATH`로 `rustup` 툴체인(`.cargo\bin`)을 `PATH` 최우선에 둔다. `msys64\ucrt64\bin\rustc.exe` 등 외부 `rustc`가 먼저 잡히면 `rhttp` 네이티브 빌드가 실패해도 Gradle이 0으로 종료되어 `librhttp.so`가 APK에서 누락될 수 있다.
+2. **APK 내 `librhttp.so` 포함 검증**: 빌드 직후 생성된 APK 압축 내부에 `lib/arm64-v8a/librhttp.so`(및 `librust_lib_violet.so`)가 실제로 포함되었는지 확인한 뒤 `adb install`을 실행한다. 누락되었거나 툴체인 충돌 캐시가 남았으면 `violet\build\rhttp`를 삭제하고 `.cargo\bin` 우선 `PATH`로 재빌드한다.
+3. **필수 gitignored 파일 확인**: 새 워크트리에서 빌드할 때는 `violet/lib/server/salt.dart`, `violet/lib/server/wsalt.dart` 존재 여부를 함께 확인한다.

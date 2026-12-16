@@ -24,6 +24,14 @@ class QueryResult {
   files() => result['Files'];
   classname() => result['Class'];
 
+  String? articleClass() {
+    final c = classname()?.toString().trim();
+    if (c != null && c.isNotEmpty && c.toLowerCase() != 'n/a') return c;
+    final t = type()?.toString().trim();
+    if (t != null && t.isNotEmpty && t.toLowerCase() != 'n/a') return t;
+    return null;
+  }
+
   // For E/Ex Hentai
   publishedeh() => result['PublishedEH'];
   thumbnail() => result['Thumbnail'];

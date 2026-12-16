@@ -7,10 +7,10 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `detect_white_bubbles_inner`, `strip_border_artwork_luma`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// 1단계: 원본 이미지 바이트를 1채널 그레이스케일(GrayImage)로 디코딩하고 긴 변 상한선으로 리사이징합니다.
-Future<PreprocessedMangaPage?> preprocessMangaGrayscale({
+PreprocessedMangaPage? preprocessMangaGrayscale({
   required List<int> bytes,
   required int maxLongEdge,
 }) => RustLib.instance.api.crateApiMangaVisionPreprocessMangaGrayscale(
@@ -19,7 +19,7 @@ Future<PreprocessedMangaPage?> preprocessMangaGrayscale({
 );
 
 /// 2단계: 텍스트 바운딩 박스 외곽 테두리(2~4px 확장 링)의 밝기 히스토그램으로 말풍선과 배경/효과음을 분리합니다.
-Future<List<FilteredBubbleResult>> filterSpeechBubbles({
+List<FilteredBubbleResult> filterSpeechBubbles({
   required List<int> lumaBytes,
   required int width,
   required int height,
@@ -38,7 +38,7 @@ Future<List<FilteredBubbleResult>> filterSpeechBubbles({
 );
 
 /// 3단계: Zero-AI 고속 글자 지우기 (Connected Components 기반 테두리 선화 보존 + 내부 글자 흰색/검정색 채우기)
-Future<ZeroAiEraseResult?> eraseBubbleTextZeroAi({
+ZeroAiEraseResult? eraseBubbleTextZeroAi({
   required List<int> lumaBytes,
   required int width,
   required int height,
@@ -53,7 +53,7 @@ Future<ZeroAiEraseResult?> eraseBubbleTextZeroAi({
 );
 
 /// 1채널 그레이스케일 버퍼에서 520px 다운샘플링 + 밝은 영역(>=220) BFS로 흰 말풍선 바운딩 박스 검출
-Future<List<TextBoxInput>> detectWhiteBubblesSync({
+List<TextBoxInput> detectWhiteBubblesSync({
   required List<int> lumaBytes,
   required int width,
   required int height,
@@ -63,8 +63,35 @@ Future<List<TextBoxInput>> detectWhiteBubblesSync({
   height: height,
 );
 
+/// 1회 이미지 디코딩으로 OCR용 1채널 Luma와 검출기용 640x640 RGB CHW를 동시에 생성 (Dart 픽셀 루프 0)
+PreprocessForDetectorResult? preprocessForDetectorSync({
+  required List<int> bytes,
+  required int maxLongEdge,
+}) => RustLib.instance.api.crateApiMangaVisionPreprocessForDetectorSync(
+  bytes: bytes,
+  maxLongEdge: maxLongEdge,
+);
+
+/// 1회 이미지 디코딩으로 OCR용 1채널 Luma와 검출기용 640x640 RGB CHW를 동시에 생성 (비동기 워커 스레드 실행, UI 스레드 블로킹 0)
+Future<PreprocessForDetectorResult?> preprocessForDetector({
+  required List<int> bytes,
+  required int maxLongEdge,
+}) => RustLib.instance.api.crateApiMangaVisionPreprocessForDetector(
+  bytes: bytes,
+  maxLongEdge: maxLongEdge,
+);
+
+/// 1회 이미지 디코딩 + 1채널 그레이스케일 리사이징 + 흰 말풍선 BFS 검출 통합 파이프라인 (비동기 워커 스레드 실행)
+Future<PreprocessAndDetectResult?> preprocessAndDetectBubbles({
+  required List<int> bytes,
+  required int maxLongEdge,
+}) => RustLib.instance.api.crateApiMangaVisionPreprocessAndDetectBubbles(
+  bytes: bytes,
+  maxLongEdge: maxLongEdge,
+);
+
 /// 1회 이미지 디코딩 + 1채널 그레이스케일 리사이징 + 흰 말풍선 BFS 검출 통합 파이프라인
-Future<PreprocessAndDetectResult?> preprocessAndDetectBubblesSync({
+PreprocessAndDetectResult? preprocessAndDetectBubblesSync({
   required List<int> bytes,
   required int maxLongEdge,
 }) => RustLib.instance.api.crateApiMangaVisionPreprocessAndDetectBubblesSync(
@@ -73,7 +100,7 @@ Future<PreprocessAndDetectResult?> preprocessAndDetectBubblesSync({
 );
 
 /// 말풍선 영역을 잘라 외곽 검은 테두리를 제거한 뒤 Manga-OCR용 224x224 1채널 버퍼로 변환 (Dart 픽셀 루프 0)
-Future<Uint8List?> cropBubbleForMangaOcrSync({
+Uint8List? cropBubbleForMangaOcrSync({
   required List<int> lumaBytes,
   required int width,
   required int height,
@@ -94,7 +121,7 @@ Future<Uint8List?> cropBubbleForMangaOcrSync({
 );
 
 /// 말풍선 영역에서 외곽 테두리를 제거하고 가로쓰기 줄 단위로 분할해 반환 (PP-OCRv5 EN/ZH용)
-Future<List<CleanedLineCrop>> extractHorizontalLineCropsSync({
+List<CleanedLineCrop> extractHorizontalLineCropsSync({
   required List<int> lumaBytes,
   required int width,
   required int height,
@@ -113,7 +140,7 @@ Future<List<CleanedLineCrop>> extractHorizontalLineCropsSync({
 );
 
 /// 1채널 그레이스케일 버퍼를 PNG 바이트로 인코딩합니다 (디버깅 및 뷰어 오버레이 합성용).
-Future<Uint8List?> encodeLumaToPng({
+Uint8List? encodeLumaToPng({
   required List<int> lumaBytes,
   required int width,
   required int height,
@@ -278,6 +305,52 @@ class PreprocessAndDetectResult {
           bubbles == other.bubbles &&
           preprocessMs == other.preprocessMs &&
           detectMs == other.detectMs;
+}
+
+/// ONNX 말풍선/텍스트 검출기(RT-DETR 640x640)용 1회 디코딩 통합 전처리 결과
+class PreprocessForDetectorResult {
+  final int width;
+  final int height;
+  final int origWidth;
+  final int origHeight;
+  final Uint8List lumaBytes;
+
+  /// [3 * 640 * 640] CHW 순서 RGB u8 (R plane, G plane, B plane)
+  final Uint8List rgb640Chw;
+  final double preprocessMs;
+
+  const PreprocessForDetectorResult({
+    required this.width,
+    required this.height,
+    required this.origWidth,
+    required this.origHeight,
+    required this.lumaBytes,
+    required this.rgb640Chw,
+    required this.preprocessMs,
+  });
+
+  @override
+  int get hashCode =>
+      width.hashCode ^
+      height.hashCode ^
+      origWidth.hashCode ^
+      origHeight.hashCode ^
+      lumaBytes.hashCode ^
+      rgb640Chw.hashCode ^
+      preprocessMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PreprocessForDetectorResult &&
+          runtimeType == other.runtimeType &&
+          width == other.width &&
+          height == other.height &&
+          origWidth == other.origWidth &&
+          origHeight == other.origHeight &&
+          lumaBytes == other.lumaBytes &&
+          rgb640Chw == other.rgb640Chw &&
+          preprocessMs == other.preprocessMs;
 }
 
 /// 1채널 흑백 전처리 결과

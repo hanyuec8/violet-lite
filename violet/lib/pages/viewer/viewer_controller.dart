@@ -1,6 +1,7 @@
 // This source code is a part of Project Violet.
 // Copyright (C) 2020-2024. violet-team. Licensed under the Apache-2.0 License.
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:extended_image/extended_image.dart';
@@ -12,9 +13,12 @@ import 'package:get/get.dart';
 import 'package:violet/component/app_cache_manager.dart';
 import 'package:violet/component/manga_translation_prefetcher.dart';
 import 'package:violet/component/manga_translation_profile.dart';
+import 'package:violet/component/translation/translation_telemetry.dart';
+import 'package:violet/component/translation/violet_translation_pipeline.dart';
 import 'package:violet/component/hitomi/message_corpus_manager.dart';
 import 'package:violet/component/hitomi/message_search.dart';
 import 'package:violet/log/log.dart';
+import 'package:violet/pages/settings/translation_model_manager_sheet.dart';
 import 'package:violet/pages/viewer/others/preload_page_view.dart';
 import 'package:violet/pages/viewer/others/scrollable_positioned_list/scrollable_positioned_list.dart';
 import 'package:violet/pages/viewer/viewer_page_provider.dart';
@@ -81,8 +85,25 @@ class ViewerController extends GetxController {
   var timer = false.obs;
   var timerTick = Settings.timerTick.value.obs;
 
-  /// Phase 4/5: On-device translation cache & N+1 prefetcher
-  var onDeviceTranslation = Settings.enableOnDeviceTranslation.value.obs;
+  /// Phase 4/5 + Production On-Device Translation & Telemetry
+  late final String? articleTranslationLang;
+  late final bool bubbleOnlyTranslation =
+      resolveTranslationDetectionMode(provider.articleClass) ==
+      TranslationDetectionMode.bubbleOnly;
+  late final RxBool onDeviceTranslation;
+  var showOriginalText = false.obs;
+  final RxMap<int, LabPageReport> pageTranslations = <int, LabPageReport>{}.obs;
+  final Set<int> _translatingPages = <int>{};
+  final Set<int> _prefetchingPages = <int>{};
+  final Map<int, ({String? filePath, String? imageUrl})> _pageImageSources = {};
+  final Map<int, Future<void>> _loadInFlight = {};
+  Worker? _pageTranslationWorker;
+  bool _isDisposed = false;
+
+  bool isTranslatingOrPrefetching(int pageIndex) =>
+      _translatingPages.contains(pageIndex) ||
+      _prefetchingPages.contains(pageIndex);
+
   late final MangaTranslationPrefetcher translationPrefetcher =
       MangaTranslationPrefetcher(
     profile: DeviceTranslationProfile.fromName(
@@ -90,6 +111,8 @@ class ViewerController extends GetxController {
       useNpu: Settings.translationUseNpu.value,
     ),
   );
+
+  String get _effectiveTranslationLang => articleTranslationLang ?? 'ja';
 
   void prefetchTranslationIfEnabled(
     int currentPage,
@@ -103,9 +126,296 @@ class ViewerController extends GetxController {
     );
   }
 
+  Future<Uint8List?> _readPageBytes(
+    int pageIndex, {
+    String? filePath,
+    String? imageUrl,
+  }) async {
+    final path = filePath ??
+        (provider.useFileSystem && pageIndex < provider.uris.length
+            ? provider.uris[pageIndex]
+            : null);
+    if (path != null && path.isNotEmpty) {
+      final f = File(path);
+      if (await f.exists()) {
+        return f.readAsBytes();
+      }
+    }
+    if (provider.useProvider) {
+      if ((imageUrl == null || imageUrl.isEmpty) &&
+          (pageIndex >= urlCache.length ||
+              urlCache[pageIndex] == null ||
+              headerCache[pageIndex] == null)) {
+        await load(pageIndex);
+      }
+      final url = imageUrl ??
+          (pageIndex < urlCache.length ? urlCache[pageIndex]?.value : null);
+      final headers =
+          pageIndex < headerCache.length ? headerCache[pageIndex] : null;
+      if (url != null && url.isNotEmpty) {
+        final cached = await getCachedImageFile(url);
+        if (cached != null && await cached.exists()) {
+          final bytes = await cached.readAsBytes();
+          if (bytes.isNotEmpty) return bytes;
+        }
+        try {
+          final data = await ExtendedNetworkImageProvider(
+            url,
+            headers: headers,
+            cache: true,
+            cacheMaxAge: AppCacheManager.viewerCacheMaxAge,
+            retries: 6,
+            timeRetry: const Duration(milliseconds: 300),
+          ).getNetworkImageData();
+          if (data != null && data.isNotEmpty) {
+            return data;
+          }
+        } catch (_) {}
+      }
+    }
+    return null;
+  }
+
+  Future<void> translatePageIfEnabled(
+    int pageIndex, {
+    String? filePath,
+    String? imageUrl,
+    bool forceForeground = false,
+  }) async {
+    _pageImageSources[pageIndex] = (filePath: filePath, imageUrl: imageUrl);
+    if (_isDisposed || !onDeviceTranslation.value) return;
+    final visibleRadius = onTwoPage.value ? 1 : 0;
+    final isCurrentOrVisible =
+        forceForeground || (pageIndex - page.value).abs() <= visibleRadius;
+    final lang = _effectiveTranslationLang;
+    final cacheKey = 'violet_${articleId}_p$pageIndex';
+
+    if (pageTranslations.containsKey(pageIndex)) {
+      // 이미 프리패치로 번역된 페이지에 진입한 경우에도 다음 페이지 프리패치를 이어서 연쇄 실행
+      if (isCurrentOrVisible) {
+        unawaited(_prefetchUpcomingPages(pageIndex, lang));
+      }
+      return;
+    }
+
+    final memCached = PipelineService.instance.getCached(
+      lang,
+      cacheKey,
+      bubbleOnly: bubbleOnlyTranslation,
+    );
+    if (memCached != null) {
+      pageTranslations[pageIndex] = memCached;
+      if (isCurrentOrVisible) {
+        unawaited(_prefetchUpcomingPages(pageIndex, lang));
+      }
+      return;
+    }
+
+    if (_translatingPages.contains(pageIndex)) {
+      return;
+    }
+
+    // 현재 보고 있는 페이지(또는 양면 보기의 인접 페이지)만 포그라운드로 즉시 번역.
+    // 단, 바로 다음 페이지 이미지가 뒤늦게 로드됐고 현재 페이지가 이미 번역 완료 상태라면 즉시 프리패치 시작.
+    if (!isCurrentOrVisible) {
+      if (pageIndex == page.value + 1 && pageTranslations.containsKey(page.value)) {
+        unawaited(_prefetchUpcomingPages(page.value, lang));
+      }
+      return;
+    }
+
+    final modelsReady = await PipelineService.instance.hasRequiredModelsFor(lang);
+    if (!modelsReady || _isDisposed || !onDeviceTranslation.value) return;
+    if (pageTranslations.containsKey(pageIndex) || _translatingPages.contains(pageIndex)) {
+      return;
+    }
+
+    _translatingPages.add(pageIndex);
+    try {
+      final bytes = await _readPageBytes(
+        pageIndex,
+        filePath: filePath,
+        imageUrl: imageUrl,
+      );
+      if (bytes == null || bytes.isEmpty || _isDisposed || !onDeviceTranslation.value) {
+        return;
+      }
+
+      final report = await PipelineService.instance.processBytes(
+        imageBytes: bytes,
+        language: lang,
+        cacheKey: cacheKey,
+        bubbleOnly: bubbleOnlyTranslation,
+        onProgress: (partial) {
+          if (_isDisposed || !onDeviceTranslation.value) return;
+          pageTranslations[pageIndex] = partial;
+        },
+      );
+      if (_isDisposed || !onDeviceTranslation.value) return;
+      pageTranslations[pageIndex] = report;
+      unawaited(_prefetchUpcomingPages(pageIndex, lang));
+    } catch (e) {
+      Logger.warning('[viewer-translation] page=$pageIndex error: $e');
+    } finally {
+      _translatingPages.remove(pageIndex);
+    }
+  }
+
+  Future<void> _prefetchUpcomingPages(int currentPage, String lang) async {
+    if (_isDisposed || !onDeviceTranslation.value) return;
+    if (!await PipelineService.instance.hasRequiredModelsFor(lang)) return;
+    final offsets = onTwoPage.value ? const [1, 2, 3] : const [1, 2];
+
+    for (final offset in offsets) {
+      if (_isDisposed || !onDeviceTranslation.value) return;
+      final nextPage = currentPage + offset;
+      if (nextPage < 0 || nextPage >= maxPage) continue;
+
+      final cacheKey = 'violet_${articleId}_p$nextPage';
+      final alreadyCached = PipelineService.instance.getCached(
+        lang,
+        cacheKey,
+        bubbleOnly: bubbleOnlyTranslation,
+      );
+      if (alreadyCached != null) {
+        if (!pageTranslations.containsKey(nextPage)) {
+          pageTranslations[nextPage] = alreadyCached;
+        }
+        continue;
+      }
+      if (pageTranslations.containsKey(nextPage) ||
+          _translatingPages.contains(nextPage) ||
+          _prefetchingPages.contains(nextPage)) {
+        continue;
+      }
+
+      _prefetchingPages.add(nextPage);
+      try {
+        final src = _pageImageSources[nextPage];
+        final bytes = await _readPageBytes(
+          nextPage,
+          filePath: src?.filePath,
+          imageUrl: src?.imageUrl,
+        );
+        if (bytes == null || bytes.isEmpty || _isDisposed || !onDeviceTranslation.value) {
+          continue;
+        }
+        await PipelineService.instance.prefetchBytes(
+          imageBytes: bytes,
+          language: lang,
+          cacheKey: cacheKey,
+          bubbleOnly: bubbleOnlyTranslation,
+        );
+        if (_isDisposed || !onDeviceTranslation.value) return;
+        final cached = PipelineService.instance.getCached(
+          lang,
+          cacheKey,
+          bubbleOnly: bubbleOnlyTranslation,
+        );
+        if (cached != null && !pageTranslations.containsKey(nextPage)) {
+          pageTranslations[nextPage] = cached;
+        }
+      } catch (_) {
+      } finally {
+        _prefetchingPages.remove(nextPage);
+      }
+    }
+  }
+
+  Future<void> toggleOnDeviceTranslation(BuildContext context) async {
+    if (onDeviceTranslation.value) {
+      onDeviceTranslation.value = false;
+      return;
+    }
+    final lang = _effectiveTranslationLang;
+    final modelsReady = await PipelineService.instance.hasRequiredModelsFor(lang);
+    if (!modelsReady) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('온디바이스 번역 모델이 설치되지 않았습니다.'),
+          action: SnackBarAction(
+            label: '모델 관리',
+            onPressed: () async {
+              await showTranslationModelManagerSheet(context: context);
+              if (_isDisposed) return;
+              final nowReady = await PipelineService.instance.hasRequiredModelsFor(lang);
+              if (nowReady && !onDeviceTranslation.value) {
+                onDeviceTranslation.value = true;
+                final cur = page.value;
+                final src = _pageImageSources[cur];
+                unawaited(
+                  translatePageIfEnabled(
+                    cur,
+                    filePath: src?.filePath,
+                    imageUrl: src?.imageUrl,
+                    forceForeground: true,
+                  ),
+                );
+              }
+            },
+          ),
+        ),
+      );
+      return;
+    }
+    onDeviceTranslation.value = true;
+    final cur = page.value;
+    final src = _pageImageSources[cur];
+    unawaited(
+      translatePageIfEnabled(
+        cur,
+        filePath: src?.filePath,
+        imageUrl: src?.imageUrl,
+        forceForeground: true,
+      ),
+    );
+  }
+
+  @override
+  void onInit() {
+    super.onInit();
+    _pageTranslationWorker = ever<int>(page, (currentPage) {
+      if (_isDisposed || !onDeviceTranslation.value) return;
+      final src = _pageImageSources[currentPage];
+      unawaited(
+        translatePageIfEnabled(
+          currentPage,
+          filePath: src?.filePath,
+          imageUrl: src?.imageUrl,
+          forceForeground: true,
+        ),
+      );
+      if (onTwoPage.value && currentPage + 1 < maxPage) {
+        final nextSrc = _pageImageSources[currentPage + 1];
+        unawaited(
+          translatePageIfEnabled(
+            currentPage + 1,
+            filePath: nextSrc?.filePath,
+            imageUrl: nextSrc?.imageUrl,
+            forceForeground: true,
+          ),
+        );
+      }
+    });
+  }
+
   @override
   void onClose() {
+    _isDisposed = true;
+    _pageTranslationWorker?.dispose();
+    _pageTranslationWorker = null;
     translationPrefetcher.clear();
+    pageTranslations.clear();
+    _translatingPages.clear();
+    _prefetchingPages.clear();
+    _pageImageSources.clear();
+    _loadInFlight.clear();
+    if (TranslationTelemetryService.instance.enabled &&
+        TranslationTelemetryService.instance.pendingCount > 0) {
+      unawaited(TranslationTelemetryService.instance.flushNow());
+    }
+    unawaited(PipelineService.instance.releaseRuntimeMemory());
     super.onClose();
   }
 
@@ -159,6 +469,9 @@ class ViewerController extends GetxController {
   }) {
     articleId = provider.id;
     maxPage = provider.uris.length;
+    articleTranslationLang = resolveArticleTranslationLanguage(provider.language);
+    onDeviceTranslation =
+        (Settings.autoTranslate.value && articleTranslationLang != null).obs;
     thumb = provider.useFileSystem.obs;
     isImageLoaded = List.filled(
       provider.uris.length,
@@ -254,12 +567,17 @@ class ViewerController extends GetxController {
   prev() => move(page.value - (onTwoPage.value ? 2 : 1));
   next() => move(page.value + (onTwoPage.value ? 2 : 1));
 
-  Future<void> load(int index) async {
-    if (provider.useProvider) {
-      if (index < 0 || index >= maxPage) {
-        return;
-      }
+  Future<void> load(int index) {
+    if (!provider.useProvider || index < 0 || index >= maxPage) {
+      return Future.value();
+    }
+    if (headerCache[index] != null && urlCache[index] != null) {
+      return Future.value();
+    }
+    final existing = _loadInFlight[index];
+    if (existing != null) return existing;
 
+    final future = () async {
       if (headerCache[index] == null) {
         var header = await provider.provider!.getHeader(index);
         headerCache[index] = header;
@@ -269,7 +587,11 @@ class ViewerController extends GetxController {
         var url = await provider.provider!.getImageUrl(index);
         urlCache[index] = RxString(url);
       }
-    }
+    }().whenComplete(() {
+      _loadInFlight.remove(index);
+    });
+    _loadInFlight[index] = future;
+    return future;
   }
 
   precache(BuildContext context, int index) async {

@@ -15,3 +15,6 @@
 logo_transparent.png
 /docs/
 /hsync/
+.env
+*.env
+tools/telemetry_etl/data/

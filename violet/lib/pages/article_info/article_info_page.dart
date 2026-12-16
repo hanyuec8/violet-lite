@@ -275,6 +275,8 @@ class ArticleInfoPage extends StatelessWidget {
               title: data.queryResult.title(),
               usableTabList: data.usableTabList,
               jumpPage: page,
+              language: data.queryResult.language(),
+              articleClass: data.queryResult.articleClass(),
             ),
             child: const ViewerPage(),
           );

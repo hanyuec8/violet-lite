@@ -43,6 +43,13 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            pickFirsts.add("lib/arm64-v8a/libc++_shared.so")
+        }
+    }
+
     signingConfigs {
         create("release") {
             keyAlias = (keystoreProperties["keyAlias"] as String?)!!

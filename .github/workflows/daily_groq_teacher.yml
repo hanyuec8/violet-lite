@@ -31,8 +31,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          ref: feat/on-device-translation
 
       - name: Setup Python 3.12
         uses: actions/setup-python@v5

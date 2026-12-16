@@ -220,6 +220,8 @@ class _ViewerOverlayState extends State<ViewerOverlay> {
                           mainAxisAlignment: MainAxisAlignment.end,
                           children: [
                             _appBarTab(),
+                            _appBarTranslate(),
+                            if (c.onDeviceTranslation.value) _appBarOriginalText(),
                             _appBarHistory(),
                             _appBarTimer(),
                             if (c.viewType.value == ViewType.horizontal &&
@@ -377,6 +379,38 @@ class _ViewerOverlayState extends State<ViewerOverlay> {
         c.startTimer();
         c.isStaring = true;
       },
+    );
+  }
+
+  _appBarTranslate() {
+    return IconButton(
+      tooltip: '온디바이스 번역',
+      icon: Obx(
+        () => Icon(
+          MdiIcons.translate,
+          color: c.onDeviceTranslation.value
+              ? Settings.majorAccentColor.value
+              : Colors.white,
+        ),
+      ),
+      onPressed: () => c.toggleOnDeviceTranslation(context),
+    );
+  }
+
+  _appBarOriginalText() {
+    return IconButton(
+      tooltip: '원문 보기',
+      icon: Obx(
+        () => Icon(
+          c.showOriginalText.value
+              ? Icons.visibility_outlined
+              : Icons.visibility_off_outlined,
+          color: c.showOriginalText.value
+              ? Settings.majorAccentColor.value
+              : Colors.white70,
+        ),
+      ),
+      onPressed: () => c.showOriginalText.value = !c.showOriginalText.value,
     );
   }
 

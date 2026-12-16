@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 use std::time::Instant;
 
+use image::imageops::FilterType;
 use image::{GrayImage, ImageFormat};
 use serde::{Deserialize, Serialize};
 
@@ -62,6 +63,7 @@ pub struct ZeroAiEraseResult {
 }
 
 /// 1단계: 원본 이미지 바이트를 1채널 그레이스케일(GrayImage)로 디코딩하고 긴 변 상한선으로 리사이징합니다.
+#[flutter_rust_bridge::frb(sync)]
 pub fn preprocess_manga_grayscale(
     bytes: Vec<u8>,
     max_long_edge: u32,
@@ -120,6 +122,7 @@ pub fn preprocess_manga_grayscale(
 }
 
 /// 2단계: 텍스트 바운딩 박스 외곽 테두리(2~4px 확장 링)의 밝기 히스토그램으로 말풍선과 배경/효과음을 분리합니다.
+#[flutter_rust_bridge::frb(sync)]
 pub fn filter_speech_bubbles(
     luma_bytes: Vec<u8>,
     width: u32,
@@ -203,6 +206,7 @@ pub fn filter_speech_bubbles(
 }
 
 /// 3단계: Zero-AI 고속 글자 지우기 (Connected Components 기반 테두리 선화 보존 + 내부 글자 흰색/검정색 채우기)
+#[flutter_rust_bridge::frb(sync)]
 pub fn erase_bubble_text_zero_ai(
     mut luma_bytes: Vec<u8>,
     width: u32,
@@ -364,6 +368,7 @@ pub struct PreprocessAndDetectResult {
 }
 
 /// 1채널 그레이스케일 버퍼에서 520px 다운샘플링 + 밝은 영역(>=220) BFS로 흰 말풍선 바운딩 박스 검출
+#[flutter_rust_bridge::frb(sync)]
 pub fn detect_white_bubbles_sync(
     luma_bytes: Vec<u8>,
     width: u32,
@@ -526,7 +531,116 @@ fn detect_white_bubbles_inner(luma_bytes: &[u8], width: u32, height: u32) -> Vec
     boxes
 }
 
+/// ONNX 말풍선/텍스트 검출기(RT-DETR 640x640)용 1회 디코딩 통합 전처리 결과
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PreprocessForDetectorResult {
+    pub width: u32,
+    pub height: u32,
+    pub orig_width: u32,
+    pub orig_height: u32,
+    pub luma_bytes: Vec<u8>,
+    /// [3 * 640 * 640] CHW 순서 RGB u8 (R plane, G plane, B plane)
+    pub rgb_640_chw: Vec<u8>,
+    pub preprocess_ms: f64,
+}
+
+/// 1회 이미지 디코딩으로 OCR용 1채널 Luma와 검출기용 640x640 RGB CHW를 동시에 생성 (Dart 픽셀 루프 0)
+#[flutter_rust_bridge::frb(sync)]
+pub fn preprocess_for_detector_sync(
+    bytes: Vec<u8>,
+    max_long_edge: u32,
+) -> Option<PreprocessForDetectorResult> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let start = Instant::now();
+    let decoded = image::load_from_memory(&bytes).ok()?;
+    let orig_width = decoded.width();
+    let orig_height = decoded.height();
+    if orig_width == 0 || orig_height == 0 {
+        return None;
+    }
+
+    let rgb = decoded.to_rgb8();
+    let rgb_raw = rgb.as_raw();
+    const DET: usize = 640;
+    const PLANE: usize = DET * DET;
+    let mut rgb_640_chw = vec![0u8; 3 * PLANE];
+    let ow = orig_width as u64;
+    let oh = orig_height as u64;
+    let sw_stride = orig_width as usize * 3;
+    for ty in 0..DET {
+        let sy = ((ty as u64 * oh) / DET as u64) as usize;
+        let src_row = sy * sw_stride;
+        let dst_row = ty * DET;
+        for tx in 0..DET {
+            let sx = ((tx as u64 * ow) / DET as u64) as usize;
+            let sp = src_row + sx * 3;
+            let dp = dst_row + tx;
+            rgb_640_chw[dp] = rgb_raw[sp];
+            rgb_640_chw[PLANE + dp] = rgb_raw[sp + 1];
+            rgb_640_chw[PLANE * 2 + dp] = rgb_raw[sp + 2];
+        }
+    }
+
+    let cap = if max_long_edge == 0 { 1600 } else { max_long_edge };
+    let long_edge = orig_width.max(orig_height);
+    let (width, height, luma_bytes) = if long_edge > cap {
+        let scale = cap as f64 / long_edge as f64;
+        let target_w = ((orig_width as f64 * scale).round() as u32).max(1);
+        let target_h = ((orig_height as f64 * scale).round() as u32).max(1);
+        let tw = target_w as usize;
+        let th = target_h as usize;
+        let mut out = vec![0u8; tw * th];
+        for y in 0..th {
+            let sy = ((y as u64 * oh) / target_h as u64) as usize;
+            let src_row = sy * sw_stride;
+            let dst_row = y * tw;
+            for x in 0..tw {
+                let sx = ((x as u64 * ow) / target_w as u64) as usize;
+                let sp = src_row + sx * 3;
+                let r = rgb_raw[sp] as u32;
+                let g = rgb_raw[sp + 1] as u32;
+                let b = rgb_raw[sp + 2] as u32;
+                out[dst_row + x] = ((r * 77 + g * 150 + b * 29) >> 8) as u8;
+            }
+        }
+        (target_w, target_h, out)
+    } else {
+        let gray = decoded.to_luma8();
+        (gray.width(), gray.height(), gray.into_raw())
+    };
+
+    let preprocess_ms = start.elapsed().as_secs_f64() * 1000.0;
+    Some(PreprocessForDetectorResult {
+        width,
+        height,
+        orig_width,
+        orig_height,
+        luma_bytes,
+        rgb_640_chw,
+        preprocess_ms,
+    })
+}
+
+/// 1회 이미지 디코딩으로 OCR용 1채널 Luma와 검출기용 640x640 RGB CHW를 동시에 생성 (비동기 워커 스레드 실행, UI 스레드 블로킹 0)
+pub fn preprocess_for_detector(
+    bytes: Vec<u8>,
+    max_long_edge: u32,
+) -> Option<PreprocessForDetectorResult> {
+    preprocess_for_detector_sync(bytes, max_long_edge)
+}
+
+/// 1회 이미지 디코딩 + 1채널 그레이스케일 리사이징 + 흰 말풍선 BFS 검출 통합 파이프라인 (비동기 워커 스레드 실행)
+pub fn preprocess_and_detect_bubbles(
+    bytes: Vec<u8>,
+    max_long_edge: u32,
+) -> Option<PreprocessAndDetectResult> {
+    preprocess_and_detect_bubbles_sync(bytes, max_long_edge)
+}
+
 /// 1회 이미지 디코딩 + 1채널 그레이스케일 리사이징 + 흰 말풍선 BFS 검출 통합 파이프라인
+#[flutter_rust_bridge::frb(sync)]
 pub fn preprocess_and_detect_bubbles_sync(
     bytes: Vec<u8>,
     max_long_edge: u32,
@@ -567,7 +681,7 @@ fn strip_border_artwork_luma(crop: &mut [u8], w: usize, h: usize) {
 
     let mut seed = |x: usize, y: usize| {
         let idx = y * w + x;
-        if crop[idx] < 175 && visited[idx] == 0 {
+        if crop[idx] < 184 && visited[idx] == 0 {
             visited[idx] = 1;
             queue.push_back(idx);
         }
@@ -594,7 +708,7 @@ fn strip_border_artwork_luma(crop: &mut [u8], w: usize, h: usize) {
             let row = ny * w;
             for nx in nx_min..=nx_max {
                 let nidx = row + nx;
-                if crop[nidx] < 175 && visited[nidx] == 0 {
+                if crop[nidx] < 184 && visited[nidx] == 0 {
                     visited[nidx] = 1;
                     queue.push_back(nidx);
                 }
@@ -604,7 +718,7 @@ fn strip_border_artwork_luma(crop: &mut [u8], w: usize, h: usize) {
 }
 
 /// 말풍선 영역을 잘라 외곽 검은 테두리를 제거한 뒤 Manga-OCR용 224x224 1채널 버퍼로 변환 (Dart 픽셀 루프 0)
-#[allow(clippy::too_many_arguments)]
+#[flutter_rust_bridge::frb(sync)]
 pub fn crop_bubble_for_manga_ocr_sync(
     luma_bytes: Vec<u8>,
     width: u32,
@@ -626,30 +740,43 @@ pub fn crop_bubble_for_manga_ocr_sync(
     let y1 = (box_y + box_h).clamp(y0 as i32 + 1, h) as usize;
     let cw = x1 - x0;
     let ch = y1 - y0;
-
-    let mut crop = vec![255u8; cw * ch];
-    for cy in 0..ch {
-        let src_row = (y0 + cy) * width as usize + x0;
-        let dst_row = cy * cw;
-        crop[dst_row..dst_row + cw].copy_from_slice(&luma_bytes[src_row..src_row + cw]);
-    }
-    strip_border_artwork_luma(&mut crop, cw, ch);
+    let stride = width as usize;
 
     let ts = target_size.clamp(32, 512) as usize;
     let mut out = vec![255u8; ts * ts];
+    let x_scale = cw as f32 / ts as f32;
+    let y_scale = ch as f32 / ts as f32;
+
     for ty in 0..ts {
-        let sy = ((ty as u64 * ch as u64) / ts as u64) as usize;
-        let src_row = sy * cw;
+        let fy = ((ty as f32 + 0.5) * y_scale - 0.5).clamp(0.0, (ch - 1) as f32);
+        let sy0 = fy.floor() as usize;
+        let sy1 = (sy0 + 1).min(ch - 1);
+        let dy = fy - sy0 as f32;
+        let row0 = (y0 + sy0) * stride + x0;
+        let row1 = (y0 + sy1) * stride + x0;
         let dst_row = ty * ts;
+
         for tx in 0..ts {
-            let sx = ((tx as u64 * cw as u64) / ts as u64) as usize;
-            out[dst_row + tx] = crop[src_row + sx];
+            let fx = ((tx as f32 + 0.5) * x_scale - 0.5).clamp(0.0, (cw - 1) as f32);
+            let sx0 = fx.floor() as usize;
+            let sx1 = (sx0 + 1).min(cw - 1);
+            let dx = fx - sx0 as f32;
+
+            let p00 = luma_bytes[row0 + sx0] as f32;
+            let p10 = luma_bytes[row0 + sx1] as f32;
+            let p01 = luma_bytes[row1 + sx0] as f32;
+            let p11 = luma_bytes[row1 + sx1] as f32;
+
+            let top = p00 + (p10 - p00) * dx;
+            let bot = p01 + (p11 - p01) * dx;
+            out[dst_row + tx] = (top + (bot - top) * dy).round().clamp(0.0, 255.0) as u8;
         }
     }
     Some(out)
 }
 
 /// 말풍선 영역에서 외곽 테두리를 제거하고 가로쓰기 줄 단위로 분할해 반환 (PP-OCRv5 EN/ZH용)
+#[flutter_rust_bridge::frb(sync)]
 pub fn extract_horizontal_line_crops_sync(
     luma_bytes: Vec<u8>,
     width: u32,
@@ -679,26 +806,26 @@ pub fn extract_horizontal_line_crops_sync(
     }
     strip_border_artwork_luma(&mut crop, cw, ch);
 
-    let threshold = ((cw as f64 * 0.02).round() as usize).max(2);
+    let threshold = 2usize;
     let mut raw_rows: Vec<(usize, usize)> = Vec::new();
     let mut start_y: Option<usize> = None;
 
     for cy in 0..ch {
         let row = cy * cw;
-        let dark = crop[row..row + cw].iter().filter(|&&v| v < 155).count();
+        let dark = crop[row..row + cw].iter().filter(|&&v| v < 165).count();
         if dark >= threshold {
             if start_y.is_none() {
                 start_y = Some(cy);
             }
         } else if let Some(sy) = start_y {
-            if cy - sy >= 4 {
+            if cy - sy >= 3 {
                 raw_rows.push((sy, cy - 1));
             }
             start_y = None;
         }
     }
     if let Some(sy) = start_y {
-        if ch - sy >= 4 {
+        if ch - sy >= 3 {
             raw_rows.push((sy, ch - 1));
         }
     }
@@ -714,28 +841,58 @@ pub fn extract_horizontal_line_crops_sync(
     let mut merged: Vec<(usize, usize)> = vec![raw_rows[0]];
     for &(sy, ey) in &raw_rows[1..] {
         let last = merged.last_mut().unwrap();
-        if sy <= last.1 + 2 {
+        if sy <= last.1 + 1 {
             last.1 = ey;
         } else {
             merged.push((sy, ey));
         }
     }
 
+    const PAD_X: usize = 12;
+    const PAD_Y: usize = 4;
+
     merged
         .into_iter()
         .map(|(sy, ey)| {
-            let ly0 = sy.saturating_sub(3);
-            let ly1 = (ey + 4).min(ch);
+            let ly0 = sy.saturating_sub(2);
+            let ly1 = (ey + 3).min(ch);
             let lh = ly1 - ly0;
-            let mut buf = vec![255u8; cw * lh];
+
+            let mut first_dark: Option<usize> = None;
+            let mut last_dark: usize = 0;
+            for cx in 0..cw {
+                let mut has_dark = false;
+                for r in ly0..ly1 {
+                    if crop[r * cw + cx] < 165 {
+                        has_dark = true;
+                        break;
+                    }
+                }
+                if has_dark {
+                    if first_dark.is_none() {
+                        first_dark = Some(cx);
+                    }
+                    last_dark = cx;
+                }
+            }
+
+            let (lx0, lx1) = if let Some(fd) = first_dark {
+                (fd.saturating_sub(2), (last_dark + 3).min(cw))
+            } else {
+                (0, cw)
+            };
+            let tw = (lx1 - lx0).max(1);
+            let pw = tw + PAD_X * 2;
+            let ph = lh + PAD_Y * 2;
+            let mut buf = vec![255u8; pw * ph];
             for r in 0..lh {
-                let src_row = (ly0 + r) * cw;
-                let dst_row = r * cw;
-                buf[dst_row..dst_row + cw].copy_from_slice(&crop[src_row..src_row + cw]);
+                let src_row = (ly0 + r) * cw + lx0;
+                let dst_row = (PAD_Y + r) * pw + PAD_X;
+                buf[dst_row..dst_row + tw].copy_from_slice(&crop[src_row..src_row + tw]);
             }
             CleanedLineCrop {
-                width: cw as u32,
-                height: lh as u32,
+                width: pw as u32,
+                height: ph as u32,
                 luma_bytes: buf,
             }
         })
@@ -743,6 +900,7 @@ pub fn extract_horizontal_line_crops_sync(
 }
 
 /// 1채널 그레이스케일 버퍼를 PNG 바이트로 인코딩합니다 (디버깅 및 뷰어 오버레이 합성용).
+#[flutter_rust_bridge::frb(sync)]
 pub fn encode_luma_to_png(luma_bytes: Vec<u8>, width: u32, height: u32) -> Option<Vec<u8>> {
     let img = GrayImage::from_raw(width, height, luma_bytes)?;
     let mut out = Vec::new();
@@ -901,5 +1059,38 @@ mod tests {
         );
         assert!(prep.bubbles.len() >= 3);
         assert!(erased.latency_ms < 50.0);
+    }
+
+    #[test]
+    fn test_extract_horizontal_line_crops_preserves_short_line_with_quiet_padding() {
+        let w = 120u32;
+        let h = 60u32;
+        let mut luma = vec![255u8; (w * h) as usize];
+        // 왼쪽 가장자리에 맞닿은 박스 외곽 노이즈 (x=0..4, y=0..60)
+        for y in 0..h as usize {
+            for x in 0..4usize {
+                luma[y * w as usize + x] = 40;
+            }
+        }
+        // 첫 번째 긴 줄 (x=20..100, y=10..20)
+        for y in 10..20usize {
+            for x in 20..100usize {
+                luma[y * w as usize + x] = 20;
+            }
+        }
+        // 두 번째 아주 짧은 단어 "IT" 가정 (x=54..66, y=34..44)
+        for y in 34..44usize {
+            for x in 54..66usize {
+                luma[y * w as usize + x] = 20;
+            }
+        }
+
+        let lines = extract_horizontal_line_crops_sync(luma, w, h, 0, 0, w as i32, h as i32);
+        assert_eq!(lines.len(), 2);
+        // 외곽 노이즈 제거 및 좌우 12px 흰 여백 포함 확인
+        assert!(lines[1].width < 60, "short line should be horizontally trimmed + padded: {}", lines[1].width);
+        assert!(lines[1].width >= 26, "short line should keep left/right quiet padding");
+        // 좌측 10px 패딩 영역은 순백(255)이어야 함
+        assert!(lines[1].luma_bytes.iter().take(10).all(|&v| v == 255));
     }
 }

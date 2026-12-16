@@ -1,6 +1,7 @@
 // This source code is a part of Project Violet.
 // Copyright (C) 2020-2024. violet-team. Licensed under the Apache-2.0 License.
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -12,6 +13,7 @@ import 'package:photo_view/photo_view_gallery.dart';
 import 'package:violet/pages/segment/platform_navigator.dart';
 import 'package:violet/pages/viewer/image/image_crop_bookmark.dart';
 import 'package:violet/pages/viewer/others/photo_view_gallery.dart';
+import 'package:violet/pages/viewer/overlay/translated_bubble_overlay.dart';
 import 'package:violet/pages/viewer/viewer_controller.dart';
 import 'package:violet/pages/viewer/widget/tap_litstener.dart';
 import 'package:violet/settings/settings.dart';
@@ -256,17 +258,21 @@ class _HorizontalViewerPageState extends State<HorizontalViewerPage> {
           children: [
             if (c.maxPage > firstIndex && firstIndex >= 0)
               wrappingGestureDetector(
-                Image(
-                  image:
-                      ExtendedFileImageProvider(
-                          File(c.provider.uris[firstIndex]),
-                          imageCacheName: c.provider.uris[firstIndex],
-                        )
-                        ..resolve(ImageConfiguration.empty).addListener(
-                          ImageStreamListener((imageInfo, _) {
-                            sizeNotification(firstIndex, imageInfo);
-                          }),
-                        ),
+                _wrapWithTranslationOverlay(
+                  Image(
+                    image:
+                        ExtendedFileImageProvider(
+                            File(c.provider.uris[firstIndex]),
+                            imageCacheName: c.provider.uris[firstIndex],
+                          )
+                          ..resolve(ImageConfiguration.empty).addListener(
+                            ImageStreamListener((imageInfo, _) {
+                              sizeNotification(firstIndex, imageInfo);
+                            }),
+                          ),
+                  ),
+                  firstIndex,
+                  filePath: c.provider.uris[firstIndex],
                 ),
                 firstIndex,
               )
@@ -282,17 +288,21 @@ class _HorizontalViewerPageState extends State<HorizontalViewerPage> {
               ),
             if (c.maxPage > secondIndex && secondIndex >= 0)
               wrappingGestureDetector(
-                Image(
-                  image:
-                      ExtendedFileImageProvider(
-                          File(c.provider.uris[secondIndex]),
-                          imageCacheName: c.provider.uris[secondIndex],
-                        )
-                        ..resolve(ImageConfiguration.empty).addListener(
-                          ImageStreamListener((imageInfo, _) {
-                            sizeNotification(secondIndex, imageInfo);
-                          }),
-                        ),
+                _wrapWithTranslationOverlay(
+                  Image(
+                    image:
+                        ExtendedFileImageProvider(
+                            File(c.provider.uris[secondIndex]),
+                            imageCacheName: c.provider.uris[secondIndex],
+                          )
+                          ..resolve(ImageConfiguration.empty).addListener(
+                            ImageStreamListener((imageInfo, _) {
+                              sizeNotification(secondIndex, imageInfo);
+                            }),
+                          ),
+                  ),
+                  secondIndex,
+                  filePath: c.provider.uris[secondIndex],
                 ),
                 secondIndex,
               )
@@ -309,16 +319,27 @@ class _HorizontalViewerPageState extends State<HorizontalViewerPage> {
           ],
         );
       } else {
-        viewWidget = PhotoView(
-          imageProvider: ExtendedFileImageProvider(
-            File(c.provider.uris[index]),
-            imageCacheName: c.provider.uris[index],
-          ),
-          filterQuality: SettingsWrapper.imageQuality,
-          initialScale: PhotoViewComputedScale.contained,
-          minScale: PhotoViewComputedScale.contained * 1.0,
-          maxScale: PhotoViewComputedScale.contained * 5.0,
-          gestureDetectorBehavior: HitTestBehavior.opaque,
+        viewWidget = Stack(
+          fit: StackFit.expand,
+          children: [
+            PhotoView(
+              imageProvider: ExtendedFileImageProvider(
+                File(c.provider.uris[index]),
+                imageCacheName: c.provider.uris[index],
+              ),
+              filterQuality: SettingsWrapper.imageQuality,
+              initialScale: PhotoViewComputedScale.contained,
+              minScale: PhotoViewComputedScale.contained * 1.0,
+              maxScale: PhotoViewComputedScale.contained * 5.0,
+              gestureDetectorBehavior: HitTestBehavior.opaque,
+            ),
+            Positioned.fill(
+              child: _buildTranslationOverlayLayer(
+                index,
+                filePath: c.provider.uris[index],
+              ),
+            ),
+          ],
         );
       }
     } else if (c.provider.useProvider) {
@@ -403,24 +424,35 @@ class _HorizontalViewerPageState extends State<HorizontalViewerPage> {
                 ),
               );
             } else {
-              return Obx(
-                () => PhotoView(
-                  imageProvider: ExtendedNetworkImageProvider(
-                    c.urlCache[index]!.value,
-                    headers: c.headerCache[index],
-                    cache: true,
-                    cacheMaxAge: const Duration(hours: 6),
-                    retries: 10,
-                    timeRetry: const Duration(milliseconds: 300),
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  Obx(
+                    () => PhotoView(
+                      imageProvider: ExtendedNetworkImageProvider(
+                        c.urlCache[index]!.value,
+                        headers: c.headerCache[index],
+                        cache: true,
+                        cacheMaxAge: const Duration(hours: 6),
+                        retries: 10,
+                        timeRetry: const Duration(milliseconds: 300),
+                      ),
+                      filterQuality: SettingsWrapper.getImageQuality(
+                        c.imgQuality.value,
+                      ),
+                      initialScale: PhotoViewComputedScale.contained,
+                      minScale: PhotoViewComputedScale.contained * 1.0,
+                      maxScale: PhotoViewComputedScale.contained * 5.0,
+                      gestureDetectorBehavior: HitTestBehavior.opaque,
+                    ),
                   ),
-                  filterQuality: SettingsWrapper.getImageQuality(
-                    c.imgQuality.value,
+                  Positioned.fill(
+                    child: _buildTranslationOverlayLayer(
+                      index,
+                      imageUrl: c.urlCache[index]?.value,
+                    ),
                   ),
-                  initialScale: PhotoViewComputedScale.contained,
-                  minScale: PhotoViewComputedScale.contained * 1.0,
-                  maxScale: PhotoViewComputedScale.contained * 5.0,
-                  gestureDetectorBehavior: HitTestBehavior.opaque,
-                ),
+                ],
               );
             }
           }
@@ -532,6 +564,61 @@ class _HorizontalViewerPageState extends State<HorizontalViewerPage> {
     );
   }
 
+  Widget _buildTranslationOverlayLayer(
+    int index, {
+    String? filePath,
+    String? imageUrl,
+    BoxFit fit = BoxFit.contain,
+  }) {
+    return Obx(() {
+      if (!c.onDeviceTranslation.value) {
+        return const SizedBox.shrink();
+      }
+      final report = c.pageTranslations[index];
+      if (report == null && !c.isTranslatingOrPrefetching(index)) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            unawaited(
+              c.translatePageIfEnabled(
+                index,
+                filePath: filePath,
+                imageUrl: imageUrl,
+              ),
+            );
+          }
+        });
+      }
+      return TranslatedBubbleOverlay(
+        report: report,
+        showOriginal: c.showOriginalText.value,
+        fit: fit,
+      );
+    });
+  }
+
+  Widget _wrapWithTranslationOverlay(
+    Widget child,
+    int index, {
+    String? filePath,
+    String? imageUrl,
+    BoxFit fit = BoxFit.contain,
+  }) {
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        child,
+        Positioned.fill(
+          child: _buildTranslationOverlayLayer(
+            index,
+            filePath: filePath,
+            imageUrl: imageUrl,
+            fit: fit,
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget imageWidget(int index) {
     final provider = ExtendedNetworkImageProvider(
       c.urlCache[index]!.value,
@@ -569,6 +656,13 @@ class _HorizontalViewerPageState extends State<HorizontalViewerPage> {
       image: provider,
     );
 
-    return wrappingGestureDetector(image, index);
+    return wrappingGestureDetector(
+      _wrapWithTranslationOverlay(
+        image,
+        index,
+        imageUrl: c.urlCache[index]?.value,
+      ),
+      index,
+    );
   }
 }
