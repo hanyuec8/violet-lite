@@ -1,5 +1,11 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:violet/component/translation/llama_jako_engine.dart';
 import 'package:violet/component/translation/translation_bundle_installer.dart';
 import 'package:violet/pages/settings/groups/translation_group.dart';
@@ -258,4 +264,211 @@ void main() {
     await tester.pumpAndSettle();
     expect(telemetrySelection, isTrue);
   });
+
+  testWidgets('Model update dialog and installed sheet show update availability cleanly',
+      (tester) async {
+    const localManifest = LlamaModelManifest(
+      modelId: 'qwen3-0.47b-jako-32k-v3-dpo-q4_0',
+      tier: 'tier2',
+      archProfile: 'qwen3_compact',
+      promptTemplateVersion: 'compact_v1',
+      ggufFilename: 'qwen3-0.47b-jako-32k-q4_0.gguf',
+      vocabSize: 32768,
+      quantType: 'Q4_0',
+      sizeBytes: 276701856,
+      sha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      stopTokens: ['<|im_end|>'],
+      maxBatchLines: 8,
+      maxChunkInputTokens: 350,
+    );
+    const remoteManifest = LlamaModelManifest(
+      modelId: 'qwen3-0.47b-jako-32k-v4-dpo-q4_0',
+      tier: 'tier2',
+      archProfile: 'qwen3_compact',
+      promptTemplateVersion: 'compact_v1',
+      ggufFilename: 'qwen3-0.47b-jako-32k-v4-q4_0.gguf',
+      vocabSize: 32768,
+      quantType: 'Q4_0',
+      sizeBytes: 280000000,
+      sha256: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      stopTokens: ['<|im_end|>'],
+      maxBatchLines: 8,
+      maxChunkInputTokens: 350,
+    );
+    const updateInfo = LlamaModelUpdateInfo(
+      tier: LlamaTier.tier2,
+      localManifest: localManifest,
+      remoteManifest: remoteManifest,
+      manifestUrl: 'https://example.com/tier2/model_manifest.json',
+      hasUpdate: true,
+    );
+
+    expect(
+      buildTranslationModelSummaryLabel(
+        tier2: true,
+        det: true,
+        jaOcr: true,
+        hasModelUpdate: true,
+      ),
+      'Qwen3 0.47B · 새 번역 모델 업데이트 있음',
+    );
+
+    bool? dialogResult;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (ctx) => Scaffold(
+            body: Column(
+              children: [
+                ElevatedButton(
+                  onPressed: () async {
+                    dialogResult = await showTranslationModelUpdateDialog(ctx, updateInfo);
+                  },
+                  child: const Text('open_update'),
+                ),
+                Expanded(
+                  child: TranslationModelManagerSheetBody(
+                    pendingUpdateInfo: updateInfo,
+                    initialInstalledStateForTest: const TranslationInstalledSnapshot(
+                      det: true,
+                      jaOcr: true,
+                      tier2: true,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('새 번역 모델 업데이트 있음'), findsOneWidget);
+    expect(find.text('업데이트 있음'), findsOneWidget);
+    expect(find.text('업데이트'), findsOneWidget);
+
+    await tester.tap(find.text('open_update'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('새 번역 모델 업데이트'), findsOneWidget);
+    expect(find.textContaining('qwen3-0.47b-jako-32k-v3-dpo-q4_0 → qwen3-0.47b-jako-32k-v4-dpo-q4_0'), findsOneWidget);
+    await tester.tap(find.text('지금 업데이트'));
+    await tester.pumpAndSettle();
+    expect(dialogResult, isTrue);
+  });
+
+  test('LlamaJaKoEngine checkModelUpdate detects new manifest, honors skip, and removes stale GGUF',
+      () async {
+    final tmpDir = await Directory.systemTemp.createTemp('llama_model_update_test_');
+    addTearDown(() async {
+      if (await tmpDir.exists()) {
+        await tmpDir.delete(recursive: true);
+      }
+    });
+
+    final oldBytes = utf8.encode('old-gguf-payload-v3');
+    final newBytes = utf8.encode('new-gguf-payload-v4');
+    final oldSha = crypto.sha256.convert(oldBytes).toString();
+    final newSha = crypto.sha256.convert(newBytes).toString();
+
+    final tier2Dir = Directory('${tmpDir.path}/${LlamaCatalogSpec.tier2.dirName}');
+    await tier2Dir.create(recursive: true);
+    await File('${tier2Dir.path}/old_v3.gguf').writeAsBytes(oldBytes);
+    await File('${tier2Dir.path}/model_manifest.json').writeAsString(jsonEncode({
+      'model_id': 'qwen3-v3',
+      'tier': 'tier2',
+      'arch_profile': 'qwen3_compact',
+      'prompt_template_version': 'compact_v1',
+      'gguf_filename': 'old_v3.gguf',
+      'vocab_size': 32768,
+      'quant_type': 'Q4_0',
+      'size_bytes': oldBytes.length,
+      'sha256': oldSha,
+      'stop_tokens': ['<|im_end|>'],
+      'max_batch_lines': 8,
+      'max_chunk_input_tokens': 350,
+    }));
+
+    var unloadCount = 0;
+    final bridge = _FakeUpdateLlamaBridge(onUnload: () => unloadCount++);
+    final engine = LlamaJaKoEngine.forTesting(
+      bridge: bridge,
+      baseDirProvider: () async => tmpDir,
+      httpClientFactory: () => MockClient((req) async {
+        if (req.url.path.endsWith('model_manifest.json')) {
+          return http.Response(
+            jsonEncode({
+              'model_id': 'qwen3-v4',
+              'tier': 'tier2',
+              'arch_profile': 'qwen3_compact',
+              'prompt_template_version': 'compact_v1',
+              'gguf_filename': 'new_v4.gguf',
+              'vocab_size': 32768,
+              'quant_type': 'Q4_0',
+              'size_bytes': newBytes.length,
+              'sha256': newSha,
+              'stop_tokens': ['<|im_end|>'],
+              'max_batch_lines': 8,
+              'max_chunk_input_tokens': 350,
+            }),
+            200,
+          );
+        }
+        return http.Response.bytes(newBytes, 200);
+      }),
+    );
+
+    final info = await engine.checkModelUpdate(
+      tier: LlamaTier.tier2,
+      manifestUrlOverride: 'https://example.com/tier2/model_manifest.json',
+      forceCheck: true,
+    );
+    expect(info, isNotNull);
+    expect(info!.hasUpdate, isTrue);
+    expect(engine.shouldPromptModelUpdate(info), isTrue);
+
+    await engine.markModelUpdateDismissed(newSha);
+    expect(engine.shouldPromptModelUpdate(info), isFalse);
+
+    await engine.updateInstalledModel(updateInfo: info);
+    expect(unloadCount, greaterThanOrEqualTo(1));
+    expect(await File('${tier2Dir.path}/new_v4.gguf').exists(), isTrue);
+    expect(await File('${tier2Dir.path}/old_v3.gguf').exists(), isFalse);
+    final updatedManifest = await engine.readInstalledManifest(LlamaTier.tier2);
+    expect(updatedManifest?.modelId, 'qwen3-v4');
+  });
+}
+
+class _FakeUpdateLlamaBridge implements LlamaBridge {
+  final VoidCallback onUnload;
+  _FakeUpdateLlamaBridge({required this.onUnload});
+
+  @override
+  Future<void> cancelPrefetch() async {}
+
+  @override
+  Future<int?> getFreeDiskBytes(String directoryPath) async => 1024 * 1024 * 1024;
+
+  @override
+  Future<LlamaDeviceProbeInfo> probeDevice() async => const LlamaDeviceProbeInfo(
+        socModel: 'TestSoC',
+        totalRamMb: 8192,
+        supportsHtp: false,
+        supportsVulkan: false,
+        recommendedTier: 'tier2',
+        availableBackends: ['cpu'],
+      );
+
+  @override
+  Future<LlamaBatchResult> runBatch(LlamaBatchRequest request) async =>
+      const LlamaBatchResult(
+        translations: [],
+        activeBackend: 'cpu',
+        offloadedLayers: 0,
+        elapsedMs: 1,
+      );
+
+  @override
+  Future<void> unloadModel() async => onUnload();
 }

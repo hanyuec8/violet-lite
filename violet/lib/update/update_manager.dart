@@ -10,8 +10,11 @@ import 'package:open_file/open_file.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:violet/component/translation/llama_jako_engine.dart';
 import 'package:violet/log/log.dart';
 import 'package:violet/pages/common/toast.dart';
+import 'package:violet/pages/settings/groups/translation_group.dart';
+import 'package:violet/pages/settings/translation_model_manager_sheet.dart';
 import 'package:violet/settings/settings.dart';
 import 'package:violet/style/palette.dart';
 import 'package:violet/version/update_sync.dart';
@@ -44,8 +47,32 @@ class UpdateManager {
     await UpdateSyncManager.checkUpdateSync();
 
     if (UpdateSyncManager.updateRequire && context.mounted) {
-      showUpdateDialog(context);
+      await showUpdateDialog(context);
     }
+  }
+
+  static Future<void> checkTranslationModelUpdate(BuildContext context) async {
+    if (!Settings.autoTranslate.value) return;
+    final connectivityResult = await (Connectivity().checkConnectivity());
+    if (connectivityResult.contains(ConnectivityResult.none)) return;
+
+    final llama = LlamaJaKoEngine.instance;
+    final info = await llama.checkModelUpdate(tier: LlamaTier.tier2);
+    if (info == null || !llama.shouldPromptModelUpdate(info)) return;
+    if (!context.mounted) return;
+
+    final action = await showTranslationModelUpdateDialog(context, info);
+    if (action == false) {
+      await llama.markModelUpdateDismissed(info.remoteManifest.sha256);
+      return;
+    }
+    if (action != true || !context.mounted) return;
+
+    await showTranslationModelManagerSheet(
+      context: context,
+      pendingUpdateInfo: info,
+      autoStartUpdate: true,
+    );
   }
 
   static Future<void> showUpdateDialog(BuildContext context) async {

@@ -6,6 +6,7 @@ import 'package:material_design_icons_flutter/material_design_icons_flutter.dart
 import 'package:violet/component/translation/comic_detector_engine.dart';
 import 'package:violet/component/translation/llama_jako_engine.dart';
 import 'package:violet/component/translation/manga_ocr_nar_engine.dart';
+import 'package:violet/component/translation/translation_model_catalog.dart';
 import 'package:violet/component/translation/translation_telemetry.dart';
 import 'package:violet/pages/settings/settings_widgets.dart';
 import 'package:violet/pages/settings/translation_model_manager_sheet.dart';
@@ -18,12 +19,16 @@ String buildTranslationModelSummaryLabel({
   required bool jaOcr,
   bool enOcr = false,
   bool zhOcr = false,
+  bool hasModelUpdate = false,
 }) {
   if (!tier2) {
     return '미설치 · 탭하여 일본어 번역 모델 설치';
   }
   if (!det || !jaOcr) {
     return 'Qwen3 0.47B · 말풍선 검출기/OCR 설치 필요';
+  }
+  if (hasModelUpdate) {
+    return 'Qwen3 0.47B · 새 번역 모델 업데이트 있음';
   }
   return 'Qwen3 0.47B · 일본어 고속 번역 준비됨';
 }
@@ -97,6 +102,120 @@ Widget _buildNoticeRow({
                 ),
               ),
             ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+Future<bool?> showTranslationModelUpdateDialog(
+  BuildContext context,
+  LlamaModelUpdateInfo updateInfo,
+) async {
+  final isDark = Settings.themeWhat.value;
+  final major = Settings.majorColor.value;
+  final accent = isDark ? Color.lerp(major, Colors.white, 0.35)! : major;
+  final titleColor = isDark ? Colors.white : Colors.black87;
+  final bodyColor = isDark ? Colors.white.withValues(alpha: 0.82) : Colors.black87;
+  final subColor = isDark ? Colors.white70 : Colors.black54;
+  final remote = updateInfo.remoteManifest;
+  final local = updateInfo.localManifest;
+
+  return showDialog<bool>(
+    context: context,
+    barrierDismissible: true,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: isDark ? const Color(0xFF1C1C24) : Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: accent.withValues(alpha: 0.35)),
+      ),
+      titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+      contentPadding: const EdgeInsets.fromLTRB(20, 6, 20, 12),
+      actionsPadding: const EdgeInsets.fromLTRB(12, 0, 16, 16),
+      title: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(7),
+            decoration: BoxDecoration(
+              color: major.withValues(alpha: isDark ? 0.28 : 0.12),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Icon(Icons.system_update_rounded, size: 18, color: accent),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              '새 번역 모델 업데이트',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: titleColor,
+              ),
+            ),
+          ),
+        ],
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '더 나은 번역 품질을 위한 최신 온디바이스 모델이 출시되었습니다.',
+              style: TextStyle(fontSize: 12.5, height: 1.45, color: subColor),
+            ),
+            const SizedBox(height: 14),
+            _buildNoticeRow(
+              icon: Icons.auto_awesome_outlined,
+              title: '모델 버전',
+              body: '${local.modelId} → ${remote.modelId}',
+              accent: accent,
+              titleColor: titleColor,
+              bodyColor: bodyColor,
+            ),
+            _buildNoticeRow(
+              icon: Icons.sd_storage_outlined,
+              title: '다운로드 용량',
+              body:
+                  '약 ${TranslationModelCatalog.formatBytesMb(remote.sizeBytes)} (Wi-Fi 환경 및 여유 공간 권장)',
+              accent: accent,
+              titleColor: titleColor,
+              bodyColor: bodyColor,
+            ),
+            _buildNoticeRow(
+              icon: Icons.sync_rounded,
+              title: '안전 교체',
+              body: 'SHA-256 무결성 검증 후 기존 모델과 단문 캐시를 자동으로 교체합니다.',
+              accent: accent,
+              titleColor: titleColor,
+              bodyColor: bodyColor,
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          style: TextButton.styleFrom(foregroundColor: subColor),
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: const Text('건너뛰기'),
+        ),
+        TextButton(
+          style: TextButton.styleFrom(foregroundColor: subColor),
+          onPressed: () => Navigator.of(ctx).pop(null),
+          child: const Text('나중에'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: major,
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          ),
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: const Text(
+            '지금 업데이트',
+            style: TextStyle(fontWeight: FontWeight.w700),
           ),
         ),
       ],
@@ -372,12 +491,14 @@ class _ModelManagerSummaryTileState extends State<_ModelManagerSummaryTile> {
       final t2 = await llama.isTierInstalled(LlamaTier.tier2);
       final det = await ComicDetectorEngine.instance.isInstalled();
       final jaOcr = await MangaOcrNarEngine.instance.isInstalled();
+      final updateInfo = t2 ? llama.latestUpdateInfo : null;
       if (!mounted) return;
       setState(() {
         _summary = buildTranslationModelSummaryLabel(
           tier2: t2,
           det: det,
           jaOcr: jaOcr,
+          hasModelUpdate: updateInfo?.hasUpdate ?? false,
         );
       });
     } catch (_) {}

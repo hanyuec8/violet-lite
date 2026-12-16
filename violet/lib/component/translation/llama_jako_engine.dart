@@ -377,6 +377,22 @@ class LlamaInstalledModelInfo {
   });
 }
 
+class LlamaModelUpdateInfo {
+  final LlamaTier tier;
+  final LlamaModelManifest localManifest;
+  final LlamaModelManifest remoteManifest;
+  final String manifestUrl;
+  final bool hasUpdate;
+
+  const LlamaModelUpdateInfo({
+    required this.tier,
+    required this.localManifest,
+    required this.remoteManifest,
+    required this.manifestUrl,
+    required this.hasUpdate,
+  });
+}
+
 class LlamaDeviceProbeInfo {
   final String socModel;
   final int totalRamMb;
@@ -1116,6 +1132,9 @@ class LlamaJaKoEngine {
   LlamaBackend _backendOverride = LlamaBackend.auto;
   LlamaTier? _tierOverride;
   bool _settingsLoaded = false;
+  String? _dismissedUpdateSha;
+  int _lastUpdateCheckMs = 0;
+  LlamaModelUpdateInfo? _latestUpdateInfo;
   int _activeForegroundOps = 0;
   int _prefetchGeneration = 0;
   Completer<void>? _foregroundIdleCompleter;
@@ -1125,6 +1144,7 @@ class LlamaJaKoEngine {
 
   LlamaBackend get backendOverride => _backendOverride;
   LlamaTier? get tierOverride => _tierOverride;
+  LlamaModelUpdateInfo? get latestUpdateInfo => _latestUpdateInfo;
 
   Future<void> ensureSettingsLoaded() => _ensureSettingsLoaded();
 
@@ -1167,6 +1187,13 @@ class LlamaJaKoEngine {
           } else {
             _tierOverride = null;
           }
+          final dismissedRaw = json['dismissed_model_update_sha']?.toString().trim();
+          _dismissedUpdateSha =
+              (dismissedRaw != null && dismissedRaw.isNotEmpty) ? dismissedRaw.toLowerCase() : null;
+          final lastCheckRaw = json['last_model_update_check_ms'];
+          if (lastCheckRaw is num) {
+            _lastUpdateCheckMs = lastCheckRaw.toInt();
+          }
         }
       }
     } catch (_) {}
@@ -1179,10 +1206,95 @@ class LlamaJaKoEngine {
       await tmp.writeAsString(jsonEncode({
         'backend_override': _backendOverride.id,
         if (_tierOverride != null) 'tier_override': _tierOverride!.id,
+        if (_dismissedUpdateSha != null) 'dismissed_model_update_sha': _dismissedUpdateSha,
+        if (_lastUpdateCheckMs > 0) 'last_model_update_check_ms': _lastUpdateCheckMs,
       }));
       if (await f.exists()) await f.delete();
       await tmp.rename(f.path);
     } catch (_) {}
+  }
+
+  bool shouldCheckModelUpdate({Duration cooldown = const Duration(hours: 12)}) {
+    if (_lastUpdateCheckMs <= 0) return true;
+    final elapsedMs = DateTime.now().millisecondsSinceEpoch - _lastUpdateCheckMs;
+    return elapsedMs >= cooldown.inMilliseconds || elapsedMs < 0;
+  }
+
+  bool shouldPromptModelUpdate(LlamaModelUpdateInfo info) {
+    if (!info.hasUpdate) return false;
+    final dismissed = _dismissedUpdateSha;
+    if (dismissed == null || dismissed.isEmpty) return true;
+    return dismissed != info.remoteManifest.sha256.toLowerCase();
+  }
+
+  Future<void> markModelUpdateDismissed(String sha256) async {
+    await ensureSettingsLoaded();
+    _dismissedUpdateSha = sha256.trim().toLowerCase();
+    await _saveSettings();
+  }
+
+  Future<LlamaModelUpdateInfo?> checkModelUpdate({
+    LlamaTier tier = LlamaTier.tier2,
+    String? manifestUrlOverride,
+    bool forceCheck = false,
+  }) async {
+    await ensureSettingsLoaded();
+    final localInfo = await inspectModel(tier);
+    final localManifest = localInfo.manifest;
+    if (!localInfo.isInstalled || localManifest == null) {
+      _latestUpdateInfo = null;
+      return null;
+    }
+
+    if (!forceCheck && !shouldCheckModelUpdate()) {
+      return _latestUpdateInfo;
+    }
+
+    final url = (manifestUrlOverride ?? localInfo.spec.defaultManifestUrl)?.trim();
+    if (url == null || url.isEmpty) return null;
+
+    final client = _httpClientFactory();
+    try {
+      final resp = await client.get(Uri.parse(url)).timeout(const Duration(seconds: 6));
+      _lastUpdateCheckMs = DateTime.now().millisecondsSinceEpoch;
+      await _saveSettings();
+      if (resp.statusCode != 200) return null;
+
+      final remoteManifest = LlamaModelManifest.fromJsonString(utf8.decode(resp.bodyBytes));
+      final hasUpdate =
+          remoteManifest.sha256.toLowerCase() != localManifest.sha256.toLowerCase() ||
+              remoteManifest.modelId != localManifest.modelId;
+
+      final info = LlamaModelUpdateInfo(
+        tier: tier,
+        localManifest: localManifest,
+        remoteManifest: remoteManifest,
+        manifestUrl: url,
+        hasUpdate: hasUpdate,
+      );
+      _latestUpdateInfo = info;
+      return info;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<LlamaModelManifest> updateInstalledModel({
+    required LlamaModelUpdateInfo updateInfo,
+    void Function(LlamaDownloadProgress progress)? onProgress,
+  }) async {
+    await _bridge.unloadModel();
+    final remote = updateInfo.remoteManifest;
+    final ggufUrl = remote.downloadUrl ??
+        Uri.parse(updateInfo.manifestUrl).resolve(remote.ggufFilename).toString();
+    await downloadWithManifest(
+      manifest: remote,
+      ggufUrl: ggufUrl,
+      onProgress: onProgress,
+    );
+    return remote;
   }
 
   Future<void> setBackendOverride(LlamaBackend backend) async {
@@ -1478,6 +1590,8 @@ class LlamaJaKoEngine {
       ),
     );
 
+    await _bridge.unloadModel();
+
     final manifestTmp = File('${dir.path}/model_manifest.json.part');
     final manifestTarget = File('${dir.path}/model_manifest.json');
     await manifestTmp.writeAsString(
@@ -1487,11 +1601,32 @@ class LlamaJaKoEngine {
       await manifestTarget.delete();
     }
     await manifestTmp.rename(manifestTarget.path);
+    _manifestCache.remove(manifestTarget.path);
 
     if (await targetFile.exists()) {
       await targetFile.delete();
     }
     await partFile.rename(targetFile.path);
+
+    // 이전 버전의 GGUF 파일명이 달랐다면 고아 파일 정리 (용량 절약)
+    try {
+      await for (final entity in dir.list()) {
+        if (entity is File && entity.path.toLowerCase().endsWith('.gguf')) {
+          final name = entity.uri.pathSegments.isNotEmpty
+              ? entity.uri.pathSegments.last
+              : '';
+          if (name != manifest.ggufFilename) {
+            await entity.delete();
+          }
+        }
+      }
+    } catch (_) {}
+
+    _latestUpdateInfo = null;
+    if (_dismissedUpdateSha == manifest.sha256.toLowerCase()) {
+      _dismissedUpdateSha = null;
+      await _saveSettings();
+    }
 
     onProgress?.call(
       LlamaDownloadProgress(

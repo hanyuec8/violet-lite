@@ -5,6 +5,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:violet/component/translation/comic_detector_engine.dart';
+import 'package:violet/component/translation/ja_short_cache.dart';
 import 'package:violet/component/translation/llama_jako_engine.dart';
 import 'package:violet/component/translation/manga_ocr_nar_engine.dart';
 import 'package:violet/component/translation/translation_bundle_installer.dart';
@@ -43,6 +44,8 @@ Future<void> showTranslationModelManagerSheet({
   required BuildContext context,
   VoidCallback? onUpdated,
   bool autoStartInstall = false,
+  LlamaModelUpdateInfo? pendingUpdateInfo,
+  bool autoStartUpdate = false,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -62,6 +65,8 @@ Future<void> showTranslationModelManagerSheet({
         scrollController: scrollCtrl,
         onUpdated: onUpdated,
         autoStartInstall: autoStartInstall,
+        pendingUpdateInfo: pendingUpdateInfo,
+        autoStartUpdate: autoStartUpdate,
       ),
     ),
   );
@@ -220,6 +225,8 @@ class TranslationModelManagerSheetBody extends StatefulWidget {
   final ScrollController? scrollController;
   final VoidCallback? onUpdated;
   final bool autoStartInstall;
+  final LlamaModelUpdateInfo? pendingUpdateInfo;
+  final bool autoStartUpdate;
 
   /// 테스트 주입용 기기 진단 스냅샷
   final DeviceCapabilityReport? initialCapabilityForTest;
@@ -251,6 +258,8 @@ class TranslationModelManagerSheetBody extends StatefulWidget {
     this.scrollController,
     this.onUpdated,
     this.autoStartInstall = false,
+    this.pendingUpdateInfo,
+    this.autoStartUpdate = false,
     this.initialCapabilityForTest,
     this.initialInstalledStateForTest,
     this.initialDiskSpaceForTest,
@@ -272,6 +281,9 @@ class _TranslationModelManagerSheetBodyState
   bool _detInstalled = false;
   bool _jaOcrInstalled = false;
   bool _tier2Installed = false;
+  LlamaModelManifest? _localManifest;
+  LlamaModelUpdateInfo? _pendingUpdateInfo;
+  Future<void> Function()? _pendingRetryAction;
 
   bool _telemetryEnabled = false;
   bool _telemetryPromptDismissed = false;
@@ -303,12 +315,18 @@ class _TranslationModelManagerSheetBodyState
     if (widget.initialTelemetryEnabledForTest != null) {
       _telemetryEnabled = widget.initialTelemetryEnabledForTest!;
     }
+    _pendingUpdateInfo = widget.pendingUpdateInfo;
     unawaited(_initAndMaybeAutoInstall());
   }
 
   Future<void> _initAndMaybeAutoInstall() async {
     await _refreshState();
-    if (!mounted || !widget.autoStartInstall) return;
+    if (!mounted) return;
+    if (widget.autoStartUpdate && (_pendingUpdateInfo?.hasUpdate ?? false)) {
+      await _runModelUpdate();
+      return;
+    }
+    if (!widget.autoStartInstall) return;
     final allReady = _detInstalled && _jaOcrInstalled && _tier2Installed;
     if (!allReady) {
       await _runBundleInstall();
@@ -348,7 +366,8 @@ class _TranslationModelManagerSheetBodyState
 
     final det = await ComicDetectorEngine.instance.isInstalled();
     final jaOcr = await MangaOcrNarEngine.instance.isInstalled();
-    final t2 = await llama.isTierInstalled(LlamaTier.tier2);
+    final t2Info = await llama.inspectModel(LlamaTier.tier2);
+    final t2 = t2Info.isInstalled;
 
     DiskSpaceStatus? space = widget.initialDiskSpaceForTest;
     if (space == null) {
@@ -363,8 +382,82 @@ class _TranslationModelManagerSheetBodyState
       _detInstalled = det;
       _jaOcrInstalled = jaOcr;
       _tier2Installed = t2;
+      _localManifest = t2Info.manifest;
       _telemetryEnabled = TranslationTelemetryService.instance.enabled;
     });
+
+    if (t2 && _pendingUpdateInfo == null && !widget.autoStartUpdate) {
+      unawaited(_checkRemoteModelUpdate());
+    }
+  }
+
+  Future<void> _checkRemoteModelUpdate() async {
+    final info = await LlamaJaKoEngine.instance.checkModelUpdate(
+      tier: LlamaTier.tier2,
+      forceCheck: true,
+    );
+    if (!mounted || info == null || !info.hasUpdate) return;
+    setState(() => _pendingUpdateInfo = info);
+  }
+
+  Future<void> _runModelUpdate() async {
+    final info = _pendingUpdateInfo;
+    if (info == null || _bundleProgress != null) return;
+    setState(() {
+      _bundleError = null;
+      _pendingRetryAction = _runModelUpdate;
+      _bundleProgress = BundleInstallProgress(
+        overallProgress: 0.0,
+        currentStepIndex: 1,
+        totalSteps: 1,
+        currentComponent: BundleComponentId.llamaTier2,
+        stepLabel: '번역 모델 업데이트 (${info.remoteManifest.modelId})',
+        detailMessage: '업데이트 준비 중...',
+        completedComponents: const [],
+      );
+    });
+
+    try {
+      await LlamaJaKoEngine.instance.updateInstalledModel(
+        updateInfo: info,
+        onProgress: (p) {
+          if (!mounted) return;
+          setState(() {
+            _bundleProgress = BundleInstallProgress(
+              overallProgress: (p.percent / 100.0).clamp(0.0, 1.0),
+              currentStepIndex: 1,
+              totalSteps: 1,
+              currentComponent: BundleComponentId.llamaTier2,
+              stepLabel: '번역 모델 업데이트 (${info.remoteManifest.modelId})',
+              detailMessage: p.message,
+              completedComponents: const [],
+            );
+          });
+        },
+      );
+      await JaShortUtteranceCache.instance.clear();
+      PipelineService.instance.clearCache();
+      widget.onUpdated?.call();
+      if (!mounted) return;
+      setState(() {
+        _pendingUpdateInfo = null;
+        _bundleProgress = null;
+        _pendingRetryAction = null;
+      });
+      await _refreshState();
+    } on InsufficientDiskSpaceException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _bundleProgress = null;
+        _bundleError = e.toString();
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _bundleProgress = null;
+        _bundleError = '모델 업데이트 오류: $e';
+      });
+    }
   }
 
   Future<void> _runBundleInstall() async {
@@ -373,6 +466,7 @@ class _TranslationModelManagerSheetBodyState
 
     setState(() {
       _bundleError = null;
+      _pendingRetryAction = _runBundleInstall;
       _bundleProgress = const BundleInstallProgress(
         overallProgress: 0.0,
         currentStepIndex: 1,
@@ -612,6 +706,7 @@ class _TranslationModelManagerSheetBodyState
     }
 
     final visionReady = _detInstalled && _jaOcrInstalled;
+    final hasModelUpdate = _pendingUpdateInfo?.hasUpdate ?? false;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
       decoration: BoxDecoration(
@@ -621,7 +716,9 @@ class _TranslationModelManagerSheetBodyState
       child: Row(
         children: [
           Icon(
-            visionReady ? Icons.check_circle : Icons.info_outline,
+            hasModelUpdate
+                ? Icons.system_update_rounded
+                : (visionReady ? Icons.check_circle : Icons.info_outline),
             size: 18,
             color: accent,
           ),
@@ -631,7 +728,9 @@ class _TranslationModelManagerSheetBodyState
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  visionReady ? '일본어 번역 준비 완료' : '말풍선·일본어 OCR 추가 설치 필요',
+                  hasModelUpdate
+                      ? '새 번역 모델 업데이트 있음 (${_pendingUpdateInfo!.remoteManifest.modelId})'
+                      : (visionReady ? '일본어 번역 준비 완료' : '말풍선·일본어 OCR 추가 설치 필요'),
                   style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 2),
@@ -672,7 +771,7 @@ class _TranslationModelManagerSheetBodyState
               ),
             ),
             TextButton(
-              onPressed: _runBundleInstall,
+              onPressed: _pendingRetryAction ?? _runBundleInstall,
               child: const Text('다시 시도'),
             ),
           ],
@@ -722,6 +821,10 @@ class _TranslationModelManagerSheetBodyState
     final spec = LlamaCatalogSpec.tier2;
     final subColor = isDark ? Colors.white70 : Colors.black54;
     final busy = _busy.contains('llama_tier2') || _bundleProgress != null;
+    final hasUpdate = _tier2Installed && (_pendingUpdateInfo?.hasUpdate ?? false);
+    final titleLabel = _localManifest != null
+        ? 'Qwen3 0.47B (${_localManifest!.modelId})'
+        : 'Qwen3 0.47B (32K · v3-dpo Q4_0)';
 
     return Card(
       color: isDark ? const Color(0xFF22222A) : Colors.grey.shade100,
@@ -741,14 +844,14 @@ class _TranslationModelManagerSheetBodyState
           children: [
             Row(
               children: [
-                const Expanded(
+                Expanded(
                   child: Text(
-                    'Qwen3 0.47B (32K · v3-dpo Q4_0)',
-                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                    titleLabel,
+                    style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
                   ),
                 ),
                 _buildBadge(
-                  _tier2Installed ? '설치됨' : '미설치',
+                  hasUpdate ? '업데이트 있음' : (_tier2Installed ? '설치됨' : '미설치'),
                   _tier2Installed ? accent : Colors.blueGrey,
                   isDark,
                 ),
@@ -768,7 +871,14 @@ class _TranslationModelManagerSheetBodyState
                 const SizedBox(width: 6),
                 _buildComponentChip('일본어 OCR', _jaOcrInstalled, isDark, accent),
                 const Spacer(),
-                if (_tier2Installed)
+                if (_tier2Installed) ...[
+                  if (hasUpdate) ...[
+                    FilledButton.tonal(
+                      onPressed: busy ? null : _runModelUpdate,
+                      child: const Text('업데이트', style: TextStyle(fontSize: 12)),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
                   TextButton(
                     onPressed: busy
                         ? null
@@ -786,8 +896,8 @@ class _TranslationModelManagerSheetBodyState
                       '삭제',
                       style: TextStyle(color: Colors.redAccent, fontSize: 12),
                     ),
-                  )
-                else
+                  ),
+                ] else
                   FilledButton.tonal(
                     onPressed: busy ? null : _runBundleInstall,
                     child: const Text('설치', style: TextStyle(fontSize: 12)),

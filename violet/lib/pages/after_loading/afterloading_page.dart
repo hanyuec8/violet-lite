@@ -70,6 +70,8 @@ class AfterLoadingPageState extends State<AfterLoadingPage>
       if (!mounted) return;
       await UpdateManager.updateCheck(context);
       if (!mounted) return;
+      await UpdateManager.checkTranslationModelUpdate(context);
+      if (!mounted) return;
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         if (!mounted) return;
         await showPatchNotePromptIfNeeded(context);
