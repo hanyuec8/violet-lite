@@ -267,4 +267,26 @@ class TranslationModelCatalog {
     }
     return '${mb.toStringAsFixed(1)} MB';
   }
+
+  static String formatSpeed(double bytesPerSec) {
+    if (bytesPerSec <= 0) return '0 B/s';
+    if (bytesPerSec >= 1024 * 1024) {
+      return '${(bytesPerSec / (1024 * 1024)).toStringAsFixed(1)} MB/s';
+    }
+    if (bytesPerSec >= 1024) {
+      return '${(bytesPerSec / 1024).toStringAsFixed(0)} KB/s';
+    }
+    return '${bytesPerSec.round()} B/s';
+  }
+
+  static String formatDownloadProgress({
+    required int receivedBytes,
+    required int totalBytes,
+    required double bytesPerSec,
+  }) {
+    final speedStr = formatSpeed(bytesPerSec);
+    final recMb = (receivedBytes / (1024 * 1024)).toStringAsFixed(1);
+    final totMb = (totalBytes / (1024 * 1024)).toStringAsFixed(1);
+    return '다운로드 중 ($speedStr, $recMb / $totMb MB)';
+  }
 }

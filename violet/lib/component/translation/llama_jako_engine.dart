@@ -1507,7 +1507,7 @@ class LlamaJaKoEngine {
         percent: 0,
         stage: LlamaDownloadStage.checkingSpace,
         isResumed: false,
-        message: '저장 공간 확인 중...',
+        message: '다운로드 준비 중...',
       ),
     );
 
@@ -1564,7 +1564,7 @@ class LlamaJaKoEngine {
         percent: 100,
         stage: LlamaDownloadStage.verifyingSha256,
         isResumed: existingBytes > 0,
-        message: 'SHA-256 무결성 검증 중...',
+        message: '설치 마무리 중...',
       ),
     );
 
@@ -1586,7 +1586,7 @@ class LlamaJaKoEngine {
         percent: 100,
         stage: LlamaDownloadStage.finalizing,
         isResumed: existingBytes > 0,
-        message: '파일 배치 중...',
+        message: '설치 마무리 중...',
       ),
     );
 
@@ -1635,7 +1635,7 @@ class LlamaJaKoEngine {
         percent: 100,
         stage: LlamaDownloadStage.completed,
         isResumed: existingBytes > 0,
-        message: 'SHA-256 검증 및 설치 완료',
+        message: '설치 완료',
       ),
     );
     return targetFile;
@@ -1729,10 +1729,14 @@ class LlamaJaKoEngine {
         lastReportedPercent = pct;
         lastReportMs = nowMs;
         final elapsedSec = nowMs / 1000.0;
-        final mbPerSec = elapsedSec > 0.001
-            ? (totalReceived / (1024 * 1024)) / elapsedSec
-            : 0.0;
-        final speedStr = mbPerSec.toStringAsFixed(1);
+        final bytesPerSec = elapsedSec > 0.001 ? totalReceived / elapsedSec : 0.0;
+        final speedStr = bytesPerSec <= 0
+            ? '0 B/s'
+            : bytesPerSec >= 1024 * 1024
+                ? '${(bytesPerSec / (1024 * 1024)).toStringAsFixed(1)} MB/s'
+                : bytesPerSec >= 1024
+                    ? '${(bytesPerSec / 1024).toStringAsFixed(0)} KB/s'
+                    : '${bytesPerSec.round()} B/s';
         final recMb = (totalReceived / (1024 * 1024)).toStringAsFixed(1);
         final totMb = (total / (1024 * 1024)).toStringAsFixed(1);
         onProgress(
@@ -1742,8 +1746,7 @@ class LlamaJaKoEngine {
             percent: pct,
             stage: LlamaDownloadStage.downloading,
             isResumed: false,
-            message:
-                '병렬 다운로드 중 ($workerCount연결 · $speedStr MB/s · $recMb / $totMb MB)',
+            message: '다운로드 중 ($speedStr, $recMb / $totMb MB)',
           ),
         );
       }
@@ -1882,10 +1885,15 @@ class LlamaJaKoEngine {
           lastReportedPercent = pct;
           lastReportMs = nowMs;
           final elapsedSec = nowMs / 1000.0;
-          final mbPerSec = elapsedSec > 0.001
-              ? (sessionReceived / (1024 * 1024)) / elapsedSec
-              : 0.0;
-          final speedStr = mbPerSec.toStringAsFixed(1);
+          final bytesPerSec =
+              elapsedSec > 0.001 ? sessionReceived / elapsedSec : 0.0;
+          final speedStr = bytesPerSec <= 0
+              ? '0 B/s'
+              : bytesPerSec >= 1024 * 1024
+                  ? '${(bytesPerSec / (1024 * 1024)).toStringAsFixed(1)} MB/s'
+                  : bytesPerSec >= 1024
+                      ? '${(bytesPerSec / 1024).toStringAsFixed(0)} KB/s'
+                      : '${bytesPerSec.round()} B/s';
           final recMb = (received / (1024 * 1024)).toStringAsFixed(1);
           final totMb = (total / (1024 * 1024)).toStringAsFixed(1);
           onProgress?.call(
@@ -1897,9 +1905,7 @@ class LlamaJaKoEngine {
                   ? LlamaDownloadStage.resuming
                   : LlamaDownloadStage.downloading,
               isResumed: isPartial,
-              message: isPartial
-                  ? 'HTTP Range 이어받기 중 ($speedStr MB/s · $recMb / $totMb MB)'
-                  : '다운로드 중 ($speedStr MB/s · $recMb / $totMb MB)',
+              message: '다운로드 중 ($speedStr, $recMb / $totMb MB)',
             ),
           );
         }

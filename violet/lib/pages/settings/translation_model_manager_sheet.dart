@@ -58,9 +58,9 @@ Future<void> showTranslationModelManagerSheet({
     ),
     builder: (ctx) => DraggableScrollableSheet(
       expand: false,
-      initialChildSize: 0.62,
-      maxChildSize: 0.90,
-      minChildSize: 0.42,
+      initialChildSize: 0.36,
+      maxChildSize: 0.75,
+      minChildSize: 0.28,
       builder: (_, scrollCtrl) => TranslationModelManagerSheetBody(
         scrollController: scrollCtrl,
         onUpdated: onUpdated,
@@ -281,7 +281,6 @@ class _TranslationModelManagerSheetBodyState
   bool _detInstalled = false;
   bool _jaOcrInstalled = false;
   bool _tier2Installed = false;
-  LlamaModelManifest? _localManifest;
   LlamaModelUpdateInfo? _pendingUpdateInfo;
   Future<void> Function()? _pendingRetryAction;
 
@@ -382,7 +381,6 @@ class _TranslationModelManagerSheetBodyState
       _detInstalled = det;
       _jaOcrInstalled = jaOcr;
       _tier2Installed = t2;
-      _localManifest = t2Info.manifest;
       _telemetryEnabled = TranslationTelemetryService.instance.enabled;
     });
 
@@ -411,8 +409,8 @@ class _TranslationModelManagerSheetBodyState
         currentStepIndex: 1,
         totalSteps: 1,
         currentComponent: BundleComponentId.llamaTier2,
-        stepLabel: '번역 모델 업데이트 (${info.remoteManifest.modelId})',
-        detailMessage: '업데이트 준비 중...',
+        stepLabel: '번역 모델 업데이트',
+        detailMessage: '다운로드 준비 중...',
         completedComponents: const [],
       );
     });
@@ -428,7 +426,7 @@ class _TranslationModelManagerSheetBodyState
               currentStepIndex: 1,
               totalSteps: 1,
               currentComponent: BundleComponentId.llamaTier2,
-              stepLabel: '번역 모델 업데이트 (${info.remoteManifest.modelId})',
+              stepLabel: '번역 모델 업데이트',
               detailMessage: p.message,
               completedComponents: const [],
             );
@@ -472,8 +470,8 @@ class _TranslationModelManagerSheetBodyState
         currentStepIndex: 1,
         totalSteps: 3,
         currentComponent: BundleComponentId.yoloDetector,
-        stepLabel: '설치 준비 중',
-        detailMessage: '',
+        stepLabel: '설치',
+        detailMessage: '다운로드 준비 중...',
         completedComponents: [],
       );
     });
@@ -628,49 +626,84 @@ class _TranslationModelManagerSheetBodyState
     );
   }
 
-  Widget _buildOnboardingOrStatusBanner(bool isDark, Color accent) {
+  Widget _buildModelCard(bool isDark, Color accent) {
     final subColor = isDark ? Colors.white70 : Colors.black54;
-    final hasSpaceIssue = _diskSpace != null && !_diskSpace!.hasEnoughSpace;
+    final busy = _busy.contains('llama_tier2') || _bundleProgress != null;
+    final allReady = _tier2Installed && _detInstalled && _jaOcrInstalled;
+    final hasUpdate = allReady && (_pendingUpdateInfo?.hasUpdate ?? false);
+    final hasSpaceIssue = !allReady &&
+        _bundleProgress == null &&
+        _diskSpace != null &&
+        !_diskSpace!.hasEnoughSpace;
 
-    if (!_tier2Installed) {
-      return Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: accent.withValues(alpha: isDark ? 0.14 : 0.08),
-          borderRadius: BorderRadius.circular(13),
-          border: Border.all(color: accent.withValues(alpha: 0.30)),
+    final String badgeText;
+    final Color badgeColor;
+    if (_bundleProgress != null) {
+      badgeText = '설치 중';
+      badgeColor = accent;
+    } else if (hasUpdate) {
+      badgeText = '업데이트 있음';
+      badgeColor = accent;
+    } else if (allReady) {
+      badgeText = '설치됨';
+      badgeColor = accent;
+    } else if (_tier2Installed) {
+      badgeText = '추가 설치 필요';
+      badgeColor = Colors.orangeAccent;
+    } else {
+      badgeText = '미설치';
+      badgeColor = Colors.blueGrey;
+    }
+
+    final sizeText = TranslationModelCatalog.formatBytesMb(_bundleTotalBytes);
+    final subtitleText = hasUpdate
+        ? 'Qwen3 0.47B · 약 $sizeText · 새 버전 출시'
+        : 'Qwen3 0.47B · 약 $sizeText';
+
+    return Card(
+      color: isDark ? const Color(0xFF22222A) : Colors.grey.shade100,
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(13),
+        side: BorderSide(
+          color: (allReady || _bundleProgress != null)
+              ? accent.withValues(alpha: 0.45)
+              : (isDark ? Colors.white12 : Colors.black12),
         ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              '일본어 만화 오프라인 번역',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 5),
-            Text(
-              'Qwen3 0.47B 번역 모델과 말풍선 인식·일본어 읽기가 한 번에 설치되며, '
-              '기기 하드웨어(NPU/GPU/CPU)에 맞춰 자동 가속됩니다.',
-              style: TextStyle(fontSize: 12, color: subColor, height: 1.4),
-            ),
-            const SizedBox(height: 8),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              decoration: BoxDecoration(
-                color: isDark
-                    ? Colors.black.withValues(alpha: 0.25)
-                    : Colors.white.withValues(alpha: 0.7),
-                borderRadius: BorderRadius.circular(9),
-              ),
-              child: Text(
-                '• 성능: 플래그십 NPU 기준 페이지당 약 1.2초(CPU 약 1.7초), RAM 약 400~750 MB\n'
-                '• 주의: 일본어 전용 · 경량 모델 특성상 일부 오역 및 연속 사용 시 발열 발생 가능',
-                style: TextStyle(fontSize: 11, color: subColor, height: 1.45),
-              ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        '일본어 만화 번역 모델',
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        subtitleText,
+                        style: TextStyle(fontSize: 12, color: subColor),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                _buildBadge(badgeText, badgeColor, isDark),
+              ],
             ),
             if (hasSpaceIssue) ...[
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               Text(
                 '저장 공간이 부족해요 (필요 약 ${(_diskSpace!.requiredBytes / (1024 * 1024)).ceil()} MB'
                 '${_diskSpace!.availableBytes != null ? ' / 남음 ${(_diskSpace!.availableBytes! / (1024 * 1024)).floor()} MB' : ''})',
@@ -682,203 +715,64 @@ class _TranslationModelManagerSheetBodyState
               ),
             ],
             const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: accent,
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                ),
-                onPressed: _bundleProgress == null ? _runBundleInstall : null,
-                child: Text(
-                  '번역 모델 설치하고 시작하기 (약 ${TranslationModelCatalog.formatBytesMb(_bundleTotalBytes)})',
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    final visionReady = _detInstalled && _jaOcrInstalled;
-    final hasModelUpdate = _pendingUpdateInfo?.hasUpdate ?? false;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
-      decoration: BoxDecoration(
-        color: accent.withValues(alpha: isDark ? 0.14 : 0.08),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            hasModelUpdate
-                ? Icons.system_update_rounded
-                : (visionReady ? Icons.check_circle : Icons.info_outline),
-            size: 18,
-            color: accent,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  hasModelUpdate
-                      ? '새 번역 모델 업데이트 있음 (${_pendingUpdateInfo!.remoteManifest.modelId})'
-                      : (visionReady ? '일본어 번역 준비 완료' : '말풍선·일본어 OCR 추가 설치 필요'),
-                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  'Qwen3 0.47B · 자동 가속 (NPU/GPU/CPU)',
-                  style: TextStyle(fontSize: 11.5, color: subColor),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildBundleProgressBanner(bool isDark, Color accent) {
-    final prog = _bundleProgress;
-    if (prog == null && _bundleError == null) return const SizedBox.shrink();
-
-    final subColor = isDark ? Colors.white70 : Colors.black54;
-    if (_bundleError != null) {
-      return Container(
-        margin: const EdgeInsets.only(top: 10),
-        padding: const EdgeInsets.all(11),
-        decoration: BoxDecoration(
-          color: Colors.redAccent.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: Colors.redAccent.withValues(alpha: 0.35)),
-        ),
-        child: Row(
-          children: [
-            const Icon(Icons.error_outline, size: 18, color: Colors.redAccent),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                _bundleError!,
-                style: const TextStyle(fontSize: 11.5),
-              ),
-            ),
-            TextButton(
-              onPressed: _pendingRetryAction ?? _runBundleInstall,
-              child: const Text('다시 시도'),
-            ),
-          ],
-        ),
-      );
-    }
-
-    return Container(
-      margin: const EdgeInsets.only(top: 10),
-      padding: const EdgeInsets.all(11),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF22222A) : Colors.grey.shade100,
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '설치 중 (${prog!.currentStepIndex}/${prog.totalSteps}) · ${prog.stepLabel}',
-                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                ),
-              ),
-              Text(
-                '${(prog.overallProgress * 100).round()}%',
-                style: TextStyle(fontSize: 12, color: accent, fontWeight: FontWeight.w700),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          LinearProgressIndicator(value: prog.overallProgress),
-          if (prog.detailMessage.isNotEmpty) ...[
-            const SizedBox(height: 5),
-            Text(
-              prog.detailMessage,
-              style: TextStyle(fontSize: 11, color: subColor),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSingleModelCard(bool isDark, Color accent) {
-    final spec = LlamaCatalogSpec.tier2;
-    final subColor = isDark ? Colors.white70 : Colors.black54;
-    final busy = _busy.contains('llama_tier2') || _bundleProgress != null;
-    final hasUpdate = _tier2Installed && (_pendingUpdateInfo?.hasUpdate ?? false);
-    final titleLabel = _localManifest != null
-        ? 'Qwen3 0.47B (${_localManifest!.modelId})'
-        : 'Qwen3 0.47B (32K · v3-dpo Q4_0)';
-
-    return Card(
-      color: isDark ? const Color(0xFF22222A) : Colors.grey.shade100,
-      margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(
-          color: _tier2Installed
-              ? accent.withValues(alpha: 0.45)
-              : Colors.transparent,
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    titleLabel,
-                    style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
-                  ),
-                ),
-                _buildBadge(
-                  hasUpdate ? '업데이트 있음' : (_tier2Installed ? '설치됨' : '미설치'),
-                  _tier2Installed ? accent : Colors.blueGrey,
-                  isDark,
-                ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Text(
-              '일본어 만화 전용 · ${TranslationModelCatalog.formatBytesMb(spec.estimatedSizeBytes)} · 말풍선 인식 & 일본어 OCR 포함',
-              style: TextStyle(fontSize: 11.5, color: subColor),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                _buildComponentChip('번역 LLM', _tier2Installed, isDark, accent),
-                const SizedBox(width: 6),
-                _buildComponentChip('말풍선 인식', _detInstalled, isDark, accent),
-                const SizedBox(width: 6),
-                _buildComponentChip('일본어 OCR', _jaOcrInstalled, isDark, accent),
-                const Spacer(),
-                if (_tier2Installed) ...[
-                  if (hasUpdate) ...[
-                    FilledButton.tonal(
-                      onPressed: busy ? null : _runModelUpdate,
-                      child: const Text('업데이트', style: TextStyle(fontSize: 12)),
+            if (_bundleProgress != null) ...[
+              LinearProgressIndicator(value: _bundleProgress!.overallProgress),
+              const SizedBox(height: 7),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _bundleProgress!.detailMessage.isNotEmpty
+                          ? _bundleProgress!.detailMessage
+                          : '다운로드 중...',
+                      style: TextStyle(fontSize: 11.5, color: subColor),
                     ),
-                    const SizedBox(width: 4),
+                  ),
+                  Text(
+                    '${(_bundleProgress!.overallProgress * 100).round()}%',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: accent,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ] else if (_bundleError != null) ...[
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.redAccent.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(
+                    color: Colors.redAccent.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.error_outline,
+                      size: 17,
+                      color: Colors.redAccent,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _bundleError!,
+                        style: const TextStyle(fontSize: 11.5),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _pendingRetryAction ?? _runBundleInstall,
+                      child: const Text('다시 시도'),
+                    ),
                   ],
+                ),
+              ),
+            ] else if (allReady) ...[
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
                   TextButton(
                     onPressed: busy
                         ? null
@@ -894,37 +788,71 @@ class _TranslationModelManagerSheetBodyState
                             ),
                     child: const Text(
                       '삭제',
-                      style: TextStyle(color: Colors.redAccent, fontSize: 12),
+                      style: TextStyle(color: Colors.redAccent, fontSize: 12.5),
                     ),
                   ),
-                ] else
-                  FilledButton.tonal(
-                    onPressed: busy ? null : _runBundleInstall,
-                    child: const Text('설치', style: TextStyle(fontSize: 12)),
+                  if (hasUpdate) ...[
+                    const SizedBox(width: 6),
+                    FilledButton.tonal(
+                      onPressed: busy ? null : _runModelUpdate,
+                      child: const Text('업데이트', style: TextStyle(fontSize: 12.5)),
+                    ),
+                  ],
+                ],
+              ),
+            ] else if (_tier2Installed) ...[
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: busy
+                        ? null
+                        : () => _runAction(
+                              'llama_tier2',
+                              (_) async {
+                                await LlamaJaKoEngine.instance
+                                    .deleteModel(LlamaTier.tier2);
+                                await ComicDetectorEngine.instance.deleteModel();
+                                await MangaOcrNarEngine.instance.deleteModel();
+                                await Settings.autoTranslate.setValue(false);
+                              },
+                            ),
+                    child: const Text(
+                      '삭제',
+                      style: TextStyle(color: Colors.redAccent, fontSize: 12.5),
+                    ),
                   ),
-              ],
-            ),
+                  const SizedBox(width: 6),
+                  FilledButton(
+                    style: FilledButton.styleFrom(backgroundColor: accent),
+                    onPressed: busy ? null : _runBundleInstall,
+                    child: const Text(
+                      '복구 설치',
+                      style: TextStyle(color: Colors.white, fontSize: 12.5),
+                    ),
+                  ),
+                ],
+              ),
+            ] else
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: accent,
+                    padding: const EdgeInsets.symmetric(vertical: 11),
+                  ),
+                  onPressed: busy ? null : _runBundleInstall,
+                  child: Text(
+                    '설치 (약 $sizeText)',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
           ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildComponentChip(String label, bool ok, bool isDark, Color accent) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: ok
-            ? accent.withValues(alpha: isDark ? 0.16 : 0.10)
-            : (isDark ? Colors.white10 : Colors.black.withValues(alpha: 0.05)),
-        borderRadius: BorderRadius.circular(5),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 10,
-          color: ok ? accent : (isDark ? Colors.white54 : Colors.black45),
-          fontWeight: ok ? FontWeight.w600 : FontWeight.normal,
         ),
       ),
     );
@@ -939,7 +867,7 @@ class _TranslationModelManagerSheetBodyState
     return SafeArea(
       child: ListView(
         controller: widget.scrollController,
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
         children: [
           Row(
             children: [
@@ -955,16 +883,8 @@ class _TranslationModelManagerSheetBodyState
               ),
             ],
           ),
-          const SizedBox(height: 6),
-          _buildOnboardingOrStatusBanner(isDark, accent),
-          _buildBundleProgressBanner(isDark, accent),
-          const SizedBox(height: 14),
-          const Text(
-            '설치 구성',
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: 6),
-          _buildSingleModelCard(isDark, accent),
+          const SizedBox(height: 8),
+          _buildModelCard(isDark, accent),
         ],
       ),
     );

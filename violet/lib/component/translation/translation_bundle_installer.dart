@@ -108,6 +108,17 @@ class TranslationBundleInstaller {
     );
     var completedBytes = 0;
     final completedIds = <BundleComponentId>[];
+    final stopwatch = Stopwatch()..start();
+
+    String formatOverall(int receivedBytes) {
+      final elapsedSec = stopwatch.elapsedMilliseconds / 1000.0;
+      final bytesPerSec = elapsedSec > 0.05 ? receivedBytes / elapsedSec : 0.0;
+      return TranslationModelCatalog.formatDownloadProgress(
+        receivedBytes: receivedBytes,
+        totalBytes: totalBytes,
+        bytesPerSec: bytesPerSec,
+      );
+    }
 
     for (var i = 0; i < pending.length; i++) {
       final step = pending[i];
@@ -120,7 +131,7 @@ class TranslationBundleInstaller {
           totalSteps: pending.length,
           currentComponent: step.id,
           stepLabel: step.label,
-          detailMessage: '준비 중...',
+          detailMessage: formatOverall(completedBytes),
           completedComponents: List<BundleComponentId>.unmodifiable(completedIds),
         ),
       );
@@ -128,8 +139,12 @@ class TranslationBundleInstaller {
       try {
         await step.download((p, msg) {
           final clamped = p.clamp(0.0, 1.0);
-          final overall =
-              ((completedBytes + stepWeight * clamped) / totalBytes).clamp(0.0, 1.0);
+          final currentBytes =
+              (completedBytes + (stepWeight * clamped).round()).clamp(0, totalBytes);
+          final overall = (currentBytes / totalBytes).clamp(0.0, 1.0);
+          final detail = (clamped >= 1.0 && msg.contains('마무리'))
+              ? msg
+              : formatOverall(currentBytes);
           onProgress(
             BundleInstallProgress(
               overallProgress: overall,
@@ -137,7 +152,7 @@ class TranslationBundleInstaller {
               totalSteps: pending.length,
               currentComponent: step.id,
               stepLabel: step.label,
-              detailMessage: msg,
+              detailMessage: detail,
               completedComponents:
                   List<BundleComponentId>.unmodifiable(completedIds),
             ),
@@ -161,7 +176,9 @@ class TranslationBundleInstaller {
           totalSteps: pending.length,
           currentComponent: step.id,
           stepLabel: step.label,
-          detailMessage: '완료',
+          detailMessage: i == pending.length - 1
+              ? '설치 완료'
+              : formatOverall(completedBytes),
           completedComponents: List<BundleComponentId>.unmodifiable(completedIds),
         ),
       );

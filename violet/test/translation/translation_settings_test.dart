@@ -13,7 +13,7 @@ import 'package:violet/pages/settings/translation_model_manager_sheet.dart';
 
 void main() {
   testWidgets(
-      'First-entry onboarding shows single Qwen3 model card and one-tap install CTA',
+      'First-entry onboarding shows single unified model card and install CTA',
       (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
@@ -27,15 +27,15 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('온디바이스 번역 모델 관리'), findsOneWidget);
-    expect(find.text('일본어 만화 오프라인 번역'), findsOneWidget);
-    expect(find.textContaining('플래그십 NPU 기준 페이지당 약 1.2초'), findsOneWidget);
-    expect(find.textContaining('번역 모델 설치하고 시작하기'), findsOneWidget);
-    expect(find.text('Qwen3 0.47B (32K · v3-dpo Q4_0)'), findsOneWidget);
-    expect(find.text('추가 언어 읽기 (선택)'), findsNothing);
-    expect(find.text('고급 설정 및 상세 비교'), findsNothing);
+    expect(find.text('일본어 만화 번역 모델'), findsOneWidget);
+    expect(find.text('Qwen3 0.47B · 약 305 MB'), findsOneWidget);
+    expect(find.text('미설치'), findsOneWidget);
+    expect(find.text('설치 (약 305 MB)'), findsOneWidget);
+    expect(find.text('설치 구성'), findsNothing);
+    expect(find.text('번역 LLM'), findsNothing);
   });
 
-  testWidgets('Auto-translate notice dialog shows performance and caution bullets',
+  testWidgets('Auto-translate notice dialog shows concise performance and caution bullets',
       (tester) async {
     bool? confirmed;
     await tester.pumpWidget(
@@ -59,7 +59,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('온디바이스 자동번역 안내'), findsOneWidget);
-    expect(find.textContaining('플래그십 NPU 기준 페이지당 약 1.2초'), findsOneWidget);
+    expect(find.textContaining('페이지당 약 1.2~1.7초'), findsOneWidget);
     expect(find.text('확인 후 모델 설치'), findsOneWidget);
 
     await tester.tap(find.text('확인 후 모델 설치'));
@@ -105,10 +105,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('일본어 번역 준비 완료'), findsOneWidget);
+    expect(find.text('일본어 만화 번역 모델'), findsOneWidget);
     expect(find.text('설치됨'), findsOneWidget);
     expect(find.text('삭제'), findsOneWidget);
-    expect(find.text('고급 설정 및 상세 비교'), findsNothing);
+    expect(find.text('설치 구성'), findsNothing);
   });
 
   testWidgets(
@@ -158,7 +158,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.textContaining('번역 모델 설치하고 시작하기'));
+    await tester.tap(find.text('설치 (약 305 MB)'));
     await tester.pumpAndSettle();
 
     expect(find.text('번역 품질 개선 참여 (익명)'), findsOneWidget);
@@ -344,9 +344,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('새 번역 모델 업데이트 있음'), findsOneWidget);
     expect(find.text('업데이트 있음'), findsOneWidget);
     expect(find.text('업데이트'), findsOneWidget);
+    expect(find.text('Qwen3 0.47B · 약 305 MB · 새 버전 출시'), findsOneWidget);
 
     await tester.tap(find.text('open_update'));
     await tester.pumpAndSettle();
