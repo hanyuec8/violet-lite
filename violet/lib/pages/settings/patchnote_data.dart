@@ -25,9 +25,11 @@ final patches = [
     version: '2.2.16 Patch',
     contents: [
       'UI: improved translation model download and management UI',
+      'Viewer: fixed telemetry omission for prefetched on-device translation pages',
     ],
     contentsKorean: [
       'UI: 번역 모델 다운로드 및 관리 화면 개선',
+      '뷰어: 온디바이스 번역 프리패치 페이지의 익명 품질 개선 데이터 전송 누락 수정',
     ],
   ),
   PatchModel(

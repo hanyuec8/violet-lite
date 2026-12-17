@@ -191,8 +191,12 @@ class ViewerController extends GetxController {
     final cacheKey = 'violet_${articleId}_p$pageIndex';
 
     if (pageTranslations.containsKey(pageIndex)) {
-      // 이미 프리패치로 번역된 페이지에 진입한 경우에도 다음 페이지 프리패치를 이어서 연쇄 실행
+      // 이미 프리패치로 번역된 페이지에 진입한 경우에도 텔레메트리 적재 및 다음 페이지 프리패치 연쇄 실행
       if (isCurrentOrVisible) {
+        final existing = pageTranslations[pageIndex];
+        if (existing != null) {
+          PipelineService.instance.recordTelemetryIfNeeded(lang, existing);
+        }
         unawaited(_prefetchUpcomingPages(pageIndex, lang));
       }
       return;
@@ -206,6 +210,7 @@ class ViewerController extends GetxController {
     if (memCached != null) {
       pageTranslations[pageIndex] = memCached;
       if (isCurrentOrVisible) {
+        PipelineService.instance.recordTelemetryIfNeeded(lang, memCached);
         unawaited(_prefetchUpcomingPages(pageIndex, lang));
       }
       return;
@@ -411,8 +416,7 @@ class ViewerController extends GetxController {
     _prefetchingPages.clear();
     _pageImageSources.clear();
     _loadInFlight.clear();
-    if (TranslationTelemetryService.instance.enabled &&
-        TranslationTelemetryService.instance.pendingCount > 0) {
+    if (TranslationTelemetryService.instance.enabled) {
       unawaited(TranslationTelemetryService.instance.flushNow());
     }
     unawaited(PipelineService.instance.releaseRuntimeMemory());

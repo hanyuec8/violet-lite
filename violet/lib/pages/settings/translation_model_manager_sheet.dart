@@ -591,6 +591,9 @@ class _TranslationModelManagerSheetBodyState
       await widget.onTelemetryToggleForTest!(enabled);
     } else {
       await TranslationTelemetryService.instance.updateSettings(enabled: enabled);
+      if (!enabled) {
+        await TranslationTelemetryService.instance.clearBuffer();
+      }
     }
     if (!mounted) return;
     setState(() {

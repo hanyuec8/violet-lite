@@ -238,6 +238,7 @@ class PipelineService {
   final LinkedHashMap<String, LabPageReport> _pageCache = LinkedHashMap();
   final Map<String, ({Future<LabPageReport> future, LlamaRequestPriority priority})> _inFlight = {};
   final Map<String, List<void Function(LabPageReport)>> _progressListeners = {};
+  final Expando<bool> _telemetryRecordedReports = Expando<bool>();
   Future<void> _activeForeground = Future.value();
   Future<void> _foregroundSerialChain = Future.value();
   Future<void> _activePrefetchCpuOp = Future.value();
@@ -458,6 +459,7 @@ class PipelineService {
       final cached = _pageCache.remove(fullKey);
       if (cached != null) {
         _pageCache[fullKey] = cached;
+        recordTelemetryIfNeeded(language, cached);
         return Future.value(cached);
       }
       // 동일 페이지가 이미 백그라운드 프리패치 중이고 다른 포그라운드 작업이 없다면
@@ -469,7 +471,10 @@ class PipelineService {
         if (onProgress != null) {
           (_progressListeners[fullKey] ??= []).add(onProgress);
         }
-        return existing.future.catchError((Object err) {
+        return existing.future.then((report) {
+          recordTelemetryIfNeeded(language, report);
+          return report;
+        }).catchError((Object err) {
           if (err is PrefetchPreemptedException) {
             if (identical(_inFlight[fullKey]?.future, existing.future)) {
               _inFlight.remove(fullKey);
@@ -1266,18 +1271,7 @@ class PipelineService {
       resParts.add('복구 $totalRecoveredCount건');
     }
 
-    if (priority == LlamaRequestPriority.foreground && finalBubbles.isNotEmpty) {
-      unawaited(
-        TranslationTelemetryService.instance.recordPageBubbles(
-          language: language,
-          bubbles: finalBubbles,
-          activeBackend: activeBackend,
-          recoveredCount: totalRecoveredCount,
-        ),
-      );
-    }
-
-    return LabPageReport(
+    final report = LabPageReport(
       bubbles: finalBubbles,
       detectedRawBoxes: boxes.length,
       imageWidth: origW,
@@ -1304,6 +1298,25 @@ class PipelineService {
         ramAnonMb: memStatus.anonMb,
         ramRssMb: memStatus.rssMb,
         usedStreaming: usedStreamingPipeline,
+      ),
+    );
+    if (priority == LlamaRequestPriority.foreground && finalBubbles.isNotEmpty) {
+      recordTelemetryIfNeeded(language, report);
+    }
+    return report;
+  }
+
+  /// 프리패치 캐시에서 꺼내 실제로 화면에 표시된 페이지도 1회만 텔레메트리에 적재
+  void recordTelemetryIfNeeded(String language, LabPageReport report) {
+    if (report.bubbles.isEmpty) return;
+    if (_telemetryRecordedReports[report] == true) return;
+    _telemetryRecordedReports[report] = true;
+    unawaited(
+      TranslationTelemetryService.instance.recordPageBubbles(
+        language: language,
+        bubbles: report.bubbles,
+        activeBackend: report.timing.activeBackend,
+        recoveredCount: report.timing.recoveredCount,
       ),
     );
   }

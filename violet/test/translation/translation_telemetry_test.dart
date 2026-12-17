@@ -155,4 +155,37 @@ void main() {
     await svc.clearBuffer();
     expect(svc.pendingCount, 0);
   });
+
+  test('PipelineService.recordTelemetryIfNeeded records prefetched report once per instance', () async {
+    final svc = TranslationTelemetryService.instance;
+    svc.configureForTest(
+      baseDirProvider: () async => tempDir,
+      deviceInfoProvider: () async => (device: 'SM-S931N', soc: 'SM8750'),
+    );
+    await svc.updateSettings(enabled: true);
+
+    final report = LabPageReport(
+      bubbles: [makeBubble('おはようございます', '좋은 아침이에요', 'HY-MT1.5 1.6B (HTP)')],
+      detectedRawBoxes: 1,
+      imageWidth: 800,
+      imageHeight: 1200,
+      timing: const StageTiming(
+        preprocessMs: 10,
+        detectMs: 20,
+        ocrMs: 30,
+        translateMs: 40,
+        activeBackend: 'htp',
+        recoveredCount: 0,
+      ),
+    );
+
+    PipelineService.instance.recordTelemetryIfNeeded('ja', report);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(svc.pendingCount, 1);
+
+    // Calling again for the same report instance is a no-op
+    PipelineService.instance.recordTelemetryIfNeeded('ja', report);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(svc.pendingCount, 1);
+  });
 }
