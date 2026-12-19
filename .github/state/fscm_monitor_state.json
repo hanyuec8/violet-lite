@@ -1,5 +1,5 @@
 {
-  "checked_at": "2026-11-15T12:33:56.801255+00:00",
+  "checked_at": "2026-12-19T11:08:29.484125+00:00",
   "fscm_dist_releases": [
     {
       "id": 58657199,
@@ -51,9 +51,9 @@
     "html_url": "https://github.com/project-violet/fscm-dist/commit/fe46b7b6c1412b6cf5805289bf30be0572e27fee"
   },
   "violet_message_search_latest_commit": {
-    "sha": "b51441e211994d831df99da512cb57783b32f596",
-    "date": "2026-11-08T09:58:40Z",
-    "message": "feat(message-search): filter dialogue searches by work conditions",
-    "html_url": "https://github.com/project-violet/violet/commit/b51441e211994d831df99da512cb57783b32f596"
+    "sha": "9fe14b925f7ca947663fb7143f833f4d0d689eed",
+    "date": "2026-12-19T09:07:41Z",
+    "message": "feat: match all dialogue phrases in recommendation seeds",
+    "html_url": "https://github.com/project-violet/violet/commit/9fe14b925f7ca947663fb7143f833f4d0d689eed"
   }
 }
