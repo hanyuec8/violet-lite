@@ -1,0 +1,822 @@
+// This source code is a part of Project Violet.
+// Copyright (C) 2020-2024. violet-team. Licensed under the Apache-2.0 License.
+
+import 'dart:collection';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:community_charts_flutter/community_charts_flutter.dart'
+    as charts;
+import 'package:flutter/material.dart';
+import 'package:flutter_heatmap_calendar/flutter_heatmap_calendar.dart';
+import 'package:intl/intl.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:violet/component/hitomi/hybrid_loader.dart';
+import 'package:violet/database/query.dart';
+import 'package:violet/database/user/record.dart';
+import 'package:violet/log/act_log.dart';
+import 'package:violet/log/log.dart';
+import 'package:violet/pages/segment/card_panel.dart';
+import 'package:violet/settings/settings.dart';
+
+class Statistics extends StatefulWidget {
+  const Statistics({super.key});
+
+  @override
+  State<Statistics> createState() => _StatisticsState();
+}
+
+typedef StatisticsPage = Statistics;
+
+class _StatisticsState extends State<Statistics> {
+  final ScrollController _controller = ScrollController();
+  bool _allowOverlap = false;
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+
+    Future.delayed(const Duration(milliseconds: 100)).then(updateRercord);
+  }
+
+  int totalRead = 0;
+  int pureRead = 0;
+
+  int logSize = 0;
+  int startUpTimes = 0;
+  int totalSeconds = 0;
+  DateTime? baseTime;
+
+  DateTime? basePureTime;
+  int pureStartUpTime = 0;
+  int totalPureSeconds = 0;
+
+  Map<DateTime, int> timePerDate = <DateTime, int>{};
+
+  int cacheCount = 0;
+  int cacheSize = 0;
+
+  Future<void> updateRercord([_]) async {
+    setState(() {
+      _isLoading = true;
+    });
+
+    try {
+      final articles = await User.getInstance().then(
+        (value) => value.getUserLog().then((value) async {
+          totalRead = value.length;
+          var overap = HashSet<String>();
+          var rr = <ArticleReadLog>[];
+          for (var element in value) {
+            if (overap.contains(element.articleId())) continue;
+            rr.add(element);
+            overap.add(element.articleId());
+          }
+          pureRead = rr.length;
+          return rr;
+        }),
+      );
+
+      /* -- Statistics -- */
+
+      lff = <(String, int)>[];
+      lffOrigin = null;
+      femaleTags = 0;
+      maleTags = 0;
+      tags = 0;
+      timePerDate = <DateTime, int>{};
+
+      var ffstat = <String, int>{};
+
+      List<QueryResult> queryResults = [];
+      if (articles.isNotEmpty) {
+        final intIds = articles
+            .map((e) => int.tryParse(e.articleId()))
+            .where((id) => id != null && id > 0)
+            .cast<int>()
+            .toList();
+
+        if (intIds.isNotEmpty) {
+          try {
+            // 1. Local SQLite DB
+            final localResults = await QueryManager.queryIds(intIds);
+            queryResults.addAll(localResults);
+
+            // 2. Missing IDs (Hitomi works from ArticleCache in user.db)
+            final foundIds = localResults.map((e) => e.id()).toSet();
+            final missingIds = intIds.where((id) => !foundIds.contains(id)).toList();
+            if (missingIds.isNotEmpty) {
+              final cached = await HybridLoader.getCachedMetadataBatch(missingIds);
+              queryResults.addAll(cached.values);
+            }
+          } catch (e) {
+            Logger.error('[Statistics query] E: $e');
+          }
+        }
+      }
+
+      if (!_allowOverlap) {
+        for (var element in queryResults) {
+          if (element.tags() == null) continue;
+          (element.tags() as String)
+              .split('|')
+              .where((element) => element != '')
+              .forEach((element) {
+                if (element.startsWith('female:')) {
+                  femaleTags += 1;
+                } else if (element.startsWith('male:')) {
+                  maleTags += 1;
+                } else {
+                  tags += 1;
+                }
+
+                if (!ffstat.containsKey(element)) ffstat[element] = 0;
+                ffstat[element] = ffstat[element]! + 1;
+              });
+        }
+      } else {
+        final log = await User.getInstance().then(
+          (value) => value.getUserLog(),
+        );
+        final idMap = <String, QueryResult>{};
+        for (var element in queryResults) {
+          idMap[element.id().toString()] = element;
+        }
+        for (var element in log) {
+          if (!idMap.containsKey(element.articleId())) continue;
+          final qr = idMap[element.articleId()]!;
+          if (qr.tags() == null) continue;
+          (qr.tags() as String)
+              .split('|')
+              .where((element) => element != '')
+              .forEach((element) {
+                if (element.startsWith('female:')) {
+                  femaleTags += 1;
+                } else if (element.startsWith('male:')) {
+                  maleTags += 1;
+                } else {
+                  tags += 1;
+                }
+
+                if (!ffstat.containsKey(element)) ffstat[element] = 0;
+                ffstat[element] = ffstat[element]! + 1;
+              });
+        }
+      }
+
+      ffstat.forEach((key, value) {
+        lff.add((key, value));
+      });
+      lff.sort((x, y) => y.$2.compareTo(x.$2));
+
+      lffOrigin = lff;
+      if (!isExpanded) {
+        lff = lff.take(5).toList();
+      }
+
+      if (femaleTags + maleTags + tags == 0) tags = 0;
+
+      await logAnalysis();
+      await cacheAnalysis();
+    } catch (e, st) {
+      Logger.error(
+        '[lab-statistics] E: $e\n'
+        '$st',
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
+    }
+  }
+
+  bool _alreadyLogAnalysis = false;
+
+  Future<void> logAnalysis() async {
+    if (_alreadyLogAnalysis) return;
+    _alreadyLogAnalysis = true;
+
+    await logAnalysisLog();
+    await logAnalysisActLog();
+  }
+
+  Future<void> logAnalysisLog() async {
+    try {
+      if (!await Logger.logFile.exists()) return;
+      logSize = await Logger.logFile.length();
+      if (logSize == 0) return;
+
+      const maxReadSize = 2 * 1024 * 1024;
+      final readSize = min(logSize, maxReadSize);
+      final raf = await Logger.logFile.open(mode: FileMode.read);
+      try {
+        if (logSize > readSize) {
+          await raf.setPosition(logSize - readSize);
+        }
+        final data = await raf.read(readSize);
+        final str = String.fromCharCodes(data);
+
+        final dts = <DateTime>[];
+        final stopMark = <int>[];
+
+        var latestStopMarkPos = 0;
+
+        for (final line in str.split('\n')) {
+          if (line.startsWith('[')) {
+            final split = line.split('[');
+            if (split.length > 1) {
+              final right = split[1].split(']');
+              if (right.isNotEmpty) {
+                final dt = DateTime.tryParse(right[0]);
+                if (dt != null) dts.add(dt);
+                baseTime ??= dt;
+              }
+            }
+
+            if (line.contains(
+              'https://raw.githubusercontent.com/violet-dev/sync-data/master/syncversion.txt',
+            )) {
+              stopMark.add(latestStopMarkPos);
+            } else if (line.contains(
+              'https://raw.githubusercontent.com/project-violet/scripts/main/hitomi_get_image_list_v3.js',
+            )) {
+              latestStopMarkPos = dts.isNotEmpty ? dts.length - 1 : 0;
+            }
+          }
+        }
+
+        totalSeconds = 0;
+        startUpTimes = 0;
+        for (var i = 0; i < stopMark.length - 1; i++) {
+          final nextIdx = stopMark[i + 1] - 1;
+          if (nextIdx < 0 || nextIdx >= dts.length) continue;
+          if (stopMark[i] < 0 || stopMark[i] >= dts.length) continue;
+          final s = dts[stopMark[i]]
+              .difference(dts[nextIdx])
+              .abs()
+              .inSeconds;
+          if (s > 60 * 60 * 24) continue;
+          totalSeconds += s;
+          startUpTimes += 1;
+        }
+      } finally {
+        await raf.close();
+      }
+    } catch (e) {
+      Logger.error('[logAnalysisLog] E: $e');
+    }
+  }
+
+  Future<void> logAnalysisActLog() async {
+    try {
+      if (!await ActLogger.logFile.exists()) return;
+      final logs = await ActLogger.logFile.readAsLines();
+      final events = <String, List<ActLogEvent>>{};
+
+      for (var log in logs) {
+        log = log.trim();
+        if (log == '') continue;
+
+        final spaceIdx = log.indexOf(' ');
+        if (spaceIdx == -1) continue;
+        final hash = log.substring(0, spaceIdx);
+        final data = log.substring(spaceIdx + 1);
+        try {
+          final eve = ActLogEvent.fromJson(data);
+          if (!events.containsKey(hash)) events[hash] = <ActLogEvent>[];
+
+          events[hash]!.add(eve);
+          basePureTime ??= eve.dateTime;
+
+          if (eve.type == ActLogType.appStart || eve.type == ActLogType.appResume) {
+            pureStartUpTime += 1;
+          }
+        } catch (_) {}
+      }
+
+      if (events.isEmpty) return;
+
+      final allDateTimes = events.values
+          .expand((e) => e)
+          .map((e) => e.dateTime)
+          .whereType<DateTime>()
+          .toList();
+
+      if (allDateTimes.isEmpty) return;
+
+      final minEpoch = allDateTimes
+          .map((e) => e.microsecondsSinceEpoch)
+          .reduce(min);
+      final maxEpoch = allDateTimes
+          .map((e) => e.microsecondsSinceEpoch)
+          .reduce(max);
+      final minDate = DateTime.fromMicrosecondsSinceEpoch(minEpoch);
+      final maxDate = DateTime.fromMicrosecondsSinceEpoch(maxEpoch);
+
+      final dayDiff = maxDate.difference(minDate).inDays.clamp(0, 365);
+      for (var i = 0; i <= dayDiff; i++) {
+        final d = DateTime(minDate.year, minDate.month, minDate.day + i);
+        timePerDate[d] = 0;
+      }
+
+      totalPureSeconds = 0;
+      for (var element in events.entries) {
+        var accSeconds = 0;
+
+        bool stopAcc = false;
+        DateTime? base;
+        for (final eve in element.value) {
+          if (eve.dateTime == null) continue;
+          if (base == null) {
+            base = eve.dateTime;
+            continue;
+          }
+
+          if (!stopAcc) {
+            final diffSec = base.difference(eve.dateTime!).abs().inSeconds;
+
+            if (diffSec < 60) {
+              accSeconds += diffSec;
+
+              final dt = DateTime(base.year, base.month, base.day);
+              timePerDate[dt] = (timePerDate[dt] ?? 0) + diffSec;
+            }
+          }
+          if (eve.type == ActLogType.appSuspense) stopAcc = true;
+          if (eve.type == ActLogType.appStart ||
+              eve.type == ActLogType.appResume) {
+            stopAcc = false;
+          }
+
+          base = eve.dateTime;
+        }
+
+        totalPureSeconds += accSeconds;
+      }
+    } catch (e) {
+      Logger.error('[logAnalysisActLog] E: $e');
+    }
+  }
+
+  bool _alreadyCacheAnalysis = false;
+
+  Future<void> cacheAnalysis() async {
+    if (_alreadyCacheAnalysis) return;
+    _alreadyCacheAnalysis = true;
+
+    try {
+      final dir = await getTemporaryDirectory();
+
+      if (dir.existsSync()) {
+        await for (final entity
+            in dir.list(recursive: true, followLinks: false)) {
+          if (entity is File) {
+            cacheCount++;
+            try {
+              cacheSize += await entity.length();
+            } catch (_) {}
+          }
+        }
+      }
+    } catch (e) {
+      Logger.error('[cacheAnalysis] E: $e');
+    }
+  }
+
+  // Chart component lists
+  List<(String, int)> lff = <(String, int)>[];
+  List<(String, int)>? lffOrigin;
+  bool isExpanded = false;
+  // This is used for top color bar
+  int femaleTags = 0;
+  int maleTags = 0;
+  int tags = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return CardPanel.build(
+      context,
+      enableBackgroundColor: true,
+      child: Column(
+        children: [
+          Expanded(
+            child: _isLoading
+                ? const Center(
+                    child: SizedBox(
+                      width: 50,
+                      height: 50,
+                      child: CircularProgressIndicator(),
+                    ),
+                  )
+                : ListView(
+                    padding: EdgeInsets.zero,
+                    controller: _controller,
+                    physics: const BouncingScrollPhysics(),
+                    children: [
+                      _tagChart(),
+                      _status(),
+                      if (timePerDate.isNotEmpty) _statusChart(),
+                      if (timePerDate.isNotEmpty) _heatMap(),
+                      const SizedBox(height: 24),
+                    ],
+                  ),
+          ),
+          Row(
+            children: [
+              Expanded(
+                child: CheckboxListTile(
+                  dense: true,
+                  title: const Text('Allow Overlap'),
+                  value: _allowOverlap,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  onChanged: (value) {
+                    if (value != null) {
+                      _allowOverlap = value;
+                      Future.delayed(
+                        const Duration(milliseconds: 100),
+                      ).then(updateRercord);
+                      setState(() {});
+                    }
+                  },
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  String durationToString(Duration duration) {
+    var result = '';
+    if (duration.inDays > 0) result += '${duration.inDays}일 ';
+    if (duration.inHours > 0) {
+      result += '${duration.inHours.remainder(24)}시간 ';
+    }
+    if (duration.inMinutes > 0) {
+      result += '${duration.inMinutes.remainder(60)}분 ';
+    }
+    if (duration.inSeconds > 0) {
+      result += '${duration.inSeconds.remainder(60)}초';
+    }
+    return result;
+  }
+
+  static String formatBytes(int bytes, int decimals) {
+    if (bytes <= 0) return '0 B';
+    const suffixes = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'];
+    var i = (log(bytes) / log(1024)).floor();
+    return '${(bytes / pow(1024, i)).toStringAsFixed(decimals)} ${suffixes[i]}';
+  }
+
+  String numberWithComma(int param) {
+    return NumberFormat('###,###,###,###').format(param).replaceAll(' ', '');
+  }
+
+  Widget _tagChart() {
+    if (lff.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 24, 16, 16),
+        child: Column(
+          children: [
+            const Text(
+              '나의 통계',
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              totalRead == 0
+                  ? '아직 열람한 작품 기록이 없습니다.'
+                  : '열람한 작품의 태그 정보가 없습니다.',
+              style: const TextStyle(fontSize: 14, color: Colors.grey),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final width = MediaQuery.of(context).size.width;
+    var axis1 = charts.AxisSpec<String>(
+      renderSpec: charts.GridlineRendererSpec(
+        labelStyle: charts.TextStyleSpec(
+          fontSize: isExpanded ? 10 : 14,
+          color: charts.MaterialPalette.white,
+        ),
+        lineStyle: const charts.LineStyleSpec(
+          color: charts.MaterialPalette.transparent,
+        ),
+      ),
+    );
+    var axis2 = const charts.NumericAxisSpec(
+      renderSpec: charts.GridlineRendererSpec(
+        labelStyle: charts.TextStyleSpec(
+          fontSize: 10,
+          color: charts.MaterialPalette.white,
+        ),
+      ),
+    );
+
+    final totalTags = femaleTags + maleTags + tags;
+
+    return Column(
+      children: [
+        Container(height: 16),
+        const Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              '나의 통계',
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+            ),
+          ],
+        ),
+        if (totalTags > 0)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(64, 16, 64, 0),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8.0),
+              child: Row(
+                children: <Widget>[
+                  if (femaleTags > 0)
+                    Expanded(
+                      flex: femaleTags,
+                      child: Container(height: 8, color: Colors.pink),
+                    ),
+                  if (maleTags > 0)
+                    Expanded(
+                      flex: maleTags,
+                      child: Container(height: 8, color: Colors.blue),
+                    ),
+                  if (tags > 0)
+                    Expanded(
+                      flex: tags,
+                      child: Container(height: 8, color: Colors.grey),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        Container(padding: const EdgeInsets.all(4)),
+        InkWell(
+          child: SizedBox(
+            width: width - 16 - 32,
+            height: isExpanded
+                ? lff.length * 14.0 + 10
+                : lff.length * 22.0 + 10,
+            child: charts.BarChart(
+              [
+                charts.Series<(String, int), String>(
+                  id: 'Sales',
+                  data: lff,
+                  domainFn: ((String, int) sales, f) => sales.$1.contains(':')
+                      ? sales.$1.split(':')[1]
+                      : sales.$1,
+                  measureFn: ((String, int) sales, _) => sales.$2,
+                  colorFn: ((String, int) sales, _) {
+                    if (sales.$1.startsWith('female:')) {
+                      return charts.MaterialPalette.pink.shadeDefault;
+                    } else if (sales.$1.startsWith('male:')) {
+                      return charts.MaterialPalette.blue.shadeDefault;
+                    } else {
+                      return charts.MaterialPalette.gray.shadeDefault;
+                    }
+                  },
+                ),
+              ],
+              primaryMeasureAxis: Settings.themeWhat.value ? axis2 : null,
+              domainAxis: Settings.themeWhat.value ? axis1 : null,
+              animate: true,
+              vertical: false,
+            ),
+          ),
+          onTap: () {},
+          onTapCancel: () {
+            isExpanded = !isExpanded;
+            if (isExpanded) {
+              lff = lffOrigin!;
+            } else {
+              lff = lffOrigin!.take(5).toList();
+            }
+            setState(() {});
+            Future.delayed(const Duration(milliseconds: 100)).then(
+              (value) => _controller.animateTo(
+                0.0,
+                duration: const Duration(milliseconds: 300),
+                curve: Curves.fastOutSlowIn,
+              ),
+            );
+          },
+        ),
+        Container(padding: const EdgeInsets.all(8)),
+      ],
+    );
+  }
+
+  Widget _status() {
+    return Column(
+      children: [
+        Text('읽은 작품: ${numberWithComma(totalRead)}개'),
+        Text('읽은 작품 (중복없음): ${numberWithComma(pureRead)}개'),
+        Text('로그 파일 크기: ${formatBytes(logSize, 2)}'),
+        Container(height: 15),
+        Text('캐시 파일 수: ${numberWithComma(cacheCount)}개'),
+        Text('캐시 크기: ${formatBytes(cacheSize, 2)}'),
+        Container(height: 15),
+        Text('앱 시작 횟수: ${numberWithComma(startUpTimes)}번'),
+        Text('앱 실행 시간: ${durationToString(Duration(seconds: totalSeconds))}'),
+        const Text('* 백그라운드 포함', style: TextStyle(fontSize: 13.0)),
+        if (baseTime != null)
+          Text('* 기준: $baseTime 부터', style: const TextStyle(fontSize: 13.0)),
+        Container(height: 30),
+        Text('앱 전환 횟수: ${numberWithComma(pureStartUpTime)}번'),
+        Text(
+          '순수 앱 사용 시간: ${durationToString(Duration(seconds: totalPureSeconds))}',
+        ),
+        if (basePureTime != null)
+          Text('* 기준: $basePureTime 부터', style: const TextStyle(fontSize: 13.0)),
+      ],
+    );
+  }
+
+  String yvalue = '';
+
+  Widget _statusChart() {
+    if (timePerDate.isEmpty) return const SizedBox.shrink();
+    final seriesList = charts.Series<(DateTime, int), DateTime>(
+      id: 'time',
+      colorFn: (_, _) => charts.MaterialPalette.blue.shadeDefault,
+      domainFn: (v, _) => v.$1,
+      measureFn: (v, _) => v.$2,
+      data: timePerDate.entries.map((e) => (e.key, e.value ~/ 60)).toList(),
+    );
+    return Column(
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16.0),
+          height: 150,
+          child: charts.TimeSeriesChart(
+            [seriesList],
+            animate: true,
+            defaultRenderer: charts.LineRendererConfig(includePoints: true),
+            dateTimeFactory: const charts.LocalDateTimeFactory(),
+            behaviors: [
+              charts.SelectNearest(
+                eventTrigger: charts.SelectionTrigger.tapAndDrag,
+              ),
+              charts.LinePointHighlighter(
+                symbolRenderer: TextSymbolRenderer(() => yvalue),
+              ),
+            ],
+            selectionModels: [
+              charts.SelectionModelConfig(
+                changedListener: (charts.SelectionModel model) {
+                  if (model.hasDatumSelection) {
+                    final d =
+                        model.selectedSeries[0].domainFn(
+                              model.selectedDatum[0].index,
+                            )
+                            as DateTime;
+
+                    yvalue =
+                        '${d.month}/${d.day}, '
+                        '${model.selectedSeries[0].measureFn(model.selectedDatum[0].index)}분';
+                  }
+                },
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _heatMap() {
+    if (timePerDate.isEmpty) return const SizedBox.shrink();
+    final startDate = timePerDate.keys.reduce(
+      (value, element) => value.compareTo(element) < 0 ? value : element,
+    );
+    return Card(
+      margin: const EdgeInsets.all(20),
+      elevation: 20,
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: HeatMap(
+          datasets: timePerDate,
+          colorMode: ColorMode.opacity,
+          startDate: startDate,
+          showText: false,
+          scrollable: true,
+          onClick: (value) {
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(SnackBar(content: Text(value.toString())));
+          },
+          colorsets: {1: Settings.majorColor.value},
+        ),
+      ),
+    );
+  }
+}
+
+typedef GetText = String Function();
+
+class TextSymbolRenderer extends charts.CircleSymbolRenderer {
+  TextSymbolRenderer(
+    this.getText, {
+    this.marginBottom = 8,
+    this.padding = const EdgeInsets.all(8),
+  });
+
+  final GetText getText;
+  final double marginBottom;
+  final EdgeInsets padding;
+
+  @override
+  void paint(
+    charts.ChartCanvas canvas,
+    Rectangle<num> bounds, {
+    List<int>? dashPattern,
+    charts.Color? fillColor,
+    charts.FillPatternType? fillPattern,
+    charts.Color? strokeColor,
+    double? strokeWidthPx,
+  }) {
+    super.paint(
+      canvas,
+      bounds,
+      dashPattern: dashPattern,
+      fillColor: fillColor,
+      fillPattern: fillPattern,
+      strokeColor: strokeColor,
+      strokeWidthPx: strokeWidthPx,
+    );
+
+    final textStyle = canvas.graphicsFactory.createTextPaint()
+      ..color = charts.Color.black
+      ..fontSize = 15;
+
+    final textElement = canvas.graphicsFactory.createTextElement(getText.call())
+      ..textStyle = textStyle;
+
+    double width = textElement.measurement.horizontalSliceWidth;
+    double height = textElement.measurement.verticalSliceWidth;
+
+    double centerX = bounds.left + bounds.width / 2;
+    double centerY =
+        bounds.top +
+        bounds.height / 2 -
+        marginBottom -
+        (padding.top + padding.bottom);
+
+    canvas.drawRRect(
+      Rectangle(
+        centerX - (width / 2) - padding.left,
+        centerY - (height / 2) - padding.top,
+        width + (padding.left + padding.right),
+        height + (padding.top + padding.bottom),
+      ),
+      fill: charts.Color.white,
+      radius: 16,
+      roundTopLeft: true,
+      roundTopRight: true,
+      roundBottomRight: true,
+      roundBottomLeft: true,
+    );
+    canvas.drawText(
+      textElement,
+      (centerX - (width / 2)).round(),
+      (centerY - (height / 2)).round(),
+    );
+  }
+}
+
+// class CustomCircleSymbolRenderer extends charts.CircleSymbolRenderer {
+//   @override
+//   void paint(
+//     charts.ChartCanvas canvas,
+//     Rectangle<num> bounds, {
+//     List<int>? dashPattern,
+//     charts.Color? fillColor,
+//     charts.FillPatternType? fillPattern,
+//     charts.Color? strokeColor,
+//     double? strokeWidthPx,
+//   }) {
+//     super.paint(canvas, bounds,
+//         dashPattern: dashPattern,
+//         fillColor: fillColor,
+//         strokeColor: strokeColor,
+//         strokeWidthPx: strokeWidthPx);
+//     canvas.drawRect(
+//         Rectangle(bounds.left - 5, bounds.top - 30, bounds.width + 10,
+//             bounds.height + 10),
+//         fill: charts.Color.white);
+//     var textStyle = style.TextStyle();
+//     textStyle.color = charts.Color.black;
+//     textStyle.fontSize = 15;
+//     canvas.drawText(TextElement("1", style: textStyle), (bounds.left).round(),
+//         (bounds.top - 28).round());
+//   }
+// }

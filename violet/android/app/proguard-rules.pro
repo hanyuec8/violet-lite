@@ -1,0 +1,11 @@
+## Flutter wrapper
+-keep class io.flutter.app.** { *; }
+-keep class io.flutter.plugin.**  { *; }
+-keep class io.flutter.util.**  { *; }
+-keep class io.flutter.view.**  { *; }
+-keep class io.flutter.**  { *; }
+-keep class io.flutter.plugins.**  { *; }
+-dontwarn io.flutter.embedding.**
+-keep class de.prosiebensat1digital.** { *; }
+-keep class com.gtbluesky.flutter_onnxruntime.** { *; }
+-keep class ai.onnxruntime.** { *; }

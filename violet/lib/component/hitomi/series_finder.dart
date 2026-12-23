@@ -1,0 +1,151 @@
+// This source code is a part of Project Violet.
+// Copyright (C) 2020-2024. violet-team. Licensed under the Apache-2.0 License.
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path_provider/path_provider.dart';
+import 'package:violet/component/hitomi/title_cluster.dart';
+import 'package:violet/component/query_translate.dart';
+import 'package:violet/database/query.dart';
+
+class SeriesFinder {
+  static Future<void> doFind1() async {
+    final subdir = Platform.isAndroid ? '/data' : '';
+    final directory = await getApplicationDocumentsDirectory();
+    final path = File('${directory.path}$subdir/index.json');
+    final text = path.readAsStringSync();
+    final tagmap = jsonDecode(text);
+    final artists = tagmap['artist'] as Map<String, dynamic>;
+    final groups = tagmap['group'] as Map<String, dynamic>;
+    final total = artists.length + groups.length;
+    var index = 0;
+
+    var seriesList = <List<QueryResult>>[];
+
+    for (var i = 0; i < artists.length; i++) {
+      var kv = artists.entries.elementAt(i);
+      print('[${++index}/$total] artist:${kv.key} ');
+
+      if (kv.key.toLowerCase() == 'n/a') continue;
+
+      final query = translate2query('artist:${kv.key.replaceAll(' ', '_')}');
+      final qm = QueryManager.queryPagination(query, 99999);
+      final qr = await qm.next();
+
+      if (qr.length == 1) continue;
+
+      (await HitomiTitleCluster.doClusteringAsync(
+        qr.map((e) => e.title() as String).toList(),
+      )).where((element) => element.length > 1).forEach((
+        element,
+      ) {
+        seriesList.add(element.map((e) => qr[e]).toList());
+      });
+    }
+
+    for (var i = 0; i < groups.length; i++) {
+      var kv = groups.entries.elementAt(i);
+      print('[${++index}/$total] group:${kv.key}');
+
+      if (kv.key.toLowerCase() == 'n/a') continue;
+
+      final query = translate2query('artist:${kv.key.replaceAll(' ', '_')}');
+      final qm = QueryManager.queryPagination(query, 99999);
+      final qr = await qm.next();
+
+      if (qr.length == 1) continue;
+
+      (await HitomiTitleCluster.doClusteringAsync(
+        qr.map((e) => e.title() as String).toList(),
+      )).where((element) => element.length > 1).forEach((
+        element,
+      ) {
+        seriesList.add(element.map((e) => qr[e]).toList());
+      });
+    }
+
+    seriesList.sort((x, y) => x.length.compareTo(y.length));
+    for (var element in seriesList) {
+      print('[${element.length}] ${element.first.artists()}');
+    }
+  }
+
+  static Future<void> doFind2() async {
+    final qm = QueryManager.queryPagination(
+      'SELECT Title, Artists, Groups FROM HitomiColumnModel',
+      999999,
+    );
+    final qr = await qm.next();
+
+    final artists = <String, List<int>>{};
+    final groups = <String, List<int>>{};
+
+    for (int i = 0; i < qr.length; i++) {
+      final element = qr[i];
+      if (element.artists() != null && element.artists() != '') {
+        (element.artists() as String)
+            .split('|')
+            .where((element) => element.isNotEmpty)
+            .forEach((element) {
+              if (!artists.containsKey(element)) artists[element] = <int>[];
+              artists[element]!.add(i);
+            });
+      }
+      if (element.groups() != null && element.groups() != '') {
+        (element.groups() as String)
+            .split('|')
+            .where((element) => element.isNotEmpty)
+            .forEach((element) {
+              if (!groups.containsKey(element)) groups[element] = <int>[];
+              groups[element]!.add(i);
+            });
+      }
+    }
+
+    var seriesList = <(String, List<QueryResult>)>[];
+
+    for (var i = 0; i < artists.length; i++) {
+      var kv = artists.entries.elementAt(i);
+
+      if (kv.key.toLowerCase() == 'n/a') continue;
+
+      if (kv.value.length == 1) continue;
+
+      (await HitomiTitleCluster.doClusteringAsync(
+        kv.value.map((e) => qr[e]).map((e) => e.title() as String).toList(),
+      )).where((element) => element.length > 1).forEach((
+        element,
+      ) {
+        seriesList.add((
+          'artist:${kv.key}',
+          element.map((e) => qr[kv.value[e]]).toList(),
+        ));
+      });
+    }
+
+    for (var i = 0; i < groups.length; i++) {
+      var kv = groups.entries.elementAt(i);
+
+      if (kv.key.toLowerCase() == 'n/a') continue;
+
+      if (kv.value.length == 1) continue;
+
+      (await HitomiTitleCluster.doClusteringAsync(
+        kv.value.map((e) => qr[e]).map((e) => e.title() as String).toList(),
+      )).where((element) => element.length > 1).forEach((
+        element,
+      ) {
+        seriesList.add((
+          'group:${kv.key}',
+          element.map((e) => qr[kv.value[e]]).toList(),
+        ));
+      });
+    }
+
+    seriesList.sort((x, y) => x.$2.length.compareTo(y.$2.length));
+    for (var element in seriesList) {
+      print('[${element.$2.length}] ${element.$1}');
+    }
+  }
+}

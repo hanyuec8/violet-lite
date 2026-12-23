@@ -1,0 +1,1515 @@
+// This source code is a part of Project Violet.
+// Copyright (C) 2020-2024. violet-team. Licensed under the Apache-2.0 License.
+
+import 'dart:io';
+import 'dart:async';
+import 'dart:math';
+
+import 'package:flare_flutter/asset_provider.dart';
+import 'package:flare_flutter/flare_controls.dart';
+import 'package:flutter/material.dart';
+import 'package:material_design_icons_flutter/material_design_icons_flutter.dart';
+import 'package:violet/algorithm/distance.dart';
+import 'package:violet/component/hangul_auto_restorer.dart';
+import 'package:violet/component/hitomi/displayed_tag.dart';
+import 'package:violet/component/index.dart';
+import 'package:violet/context/modal_bottom_sheet_context.dart';
+import 'package:violet/database/user/search.dart';
+import 'package:violet/locale/locale.dart';
+import 'package:violet/pages/common/toast.dart';
+import 'package:violet/settings/settings.dart';
+import 'package:violet/style/palette.dart';
+import 'package:violet/widgets/dots_indicator.dart';
+
+class SearchBarPage extends StatefulWidget {
+  final AssetProvider assetProvider;
+  final FlareControls heroController;
+  final String initText;
+
+  const SearchBarPage({
+    super.key,
+    required this.assetProvider,
+    required this.initText,
+    required this.heroController,
+  });
+
+  @override
+  State<SearchBarPage> createState() => _SearchBarPageState();
+}
+
+class _SearchBarPageState extends State<SearchBarPage>
+    with SingleTickerProviderStateMixin {
+  final PageController _bottomController = PageController(initialPage: 0);
+  final PageController _topController = PageController(initialPage: 0);
+  static const _kDuration = Duration(milliseconds: 300);
+  static const _kCurve = Curves.ease;
+
+  Timer? _debounceTimer;
+  late AnimationController controller;
+  List<(DisplayedTag, int)> _searchLists = <(DisplayedTag, int)>[];
+  List<(DisplayedTag, int)> _relatedLists = <(DisplayedTag, int)>[];
+
+  late TextEditingController _searchController;
+  int? _insertPos, _insertLength;
+  String? _searchText;
+  bool _nothing = false;
+
+  final int _searchResultMaximum = 60;
+
+  @override
+  void initState() {
+    super.initState();
+    controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 400),
+      reverseDuration: const Duration(milliseconds: 400),
+    );
+    _searchController = TextEditingController(text: widget.initText);
+  }
+
+  @override
+  void dispose() {
+    _debounceTimer?.cancel();
+    _topController.dispose();
+    _bottomController.dispose();
+    super.dispose();
+  }
+
+  double? _initBottomPadding;
+
+  @override
+  Widget build(BuildContext context) {
+    final double statusBarHeight = MediaQuery.of(context).padding.top;
+    final mediaQuery = MediaQuery.of(context);
+    controller.forward();
+
+    if (_searchLists.isEmpty && !_nothing) {
+      const prefixList = [
+        'female',
+        'male',
+        'tag',
+        'lang',
+        'series',
+        'artist',
+        'group',
+        'uploader',
+        'character',
+        'type',
+        'class',
+        'id',
+        'date',
+        'random',
+        'page',
+        'order',
+      ];
+
+      for (var element in prefixList) {
+        _searchLists.add((DisplayedTag(group: 'prefix', name: element), 0));
+      }
+    }
+
+    _initBottomPadding ??= (mediaQuery.padding + mediaQuery.viewInsets).bottom;
+
+    return Container(
+      color: Settings.themeWhat.value
+          ? Settings.themeBlack.value
+                ? Palette.blackThemeBackground
+                : Colors.grey.shade900
+          : Colors.white,
+      padding: EdgeInsets.fromLTRB(
+        2,
+        statusBarHeight + 2,
+        0,
+        _initBottomPadding!,
+      ),
+      child: Stack(
+        children: <Widget>[
+          Hero(
+            tag: 'searchbar${ModalBottomSheetContext.getCount()}',
+            child: Card(
+              elevation: 100,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(4),
+              ),
+              color: Settings.themeWhat.value && Settings.themeBlack.value
+                  ? Palette.blackThemeBackground
+                  : null,
+              child: Material(
+                color: Settings.themeWhat.value && Settings.themeBlack.value
+                    ? Palette.blackThemeBackground
+                    : null,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    _searchBar(),
+                    _seperator(),
+                    _searchButton(),
+                    _seperator(),
+                    _searchPresetBar(),
+                    _seperator(),
+                    Expanded(child: _searchTopPanel()),
+                    _seperator(),
+                    Expanded(child: _searchBottomPanel()),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  _seperator() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10.0),
+      child: Container(height: 1.0, color: Colors.black12),
+    );
+  }
+
+  _searchBar() {
+    return Material(
+      color: Settings.themeWhat.value && Settings.themeBlack.value
+          ? Palette.blackThemeBackground
+          : null,
+      child: ListTile(
+        title: TextFormField(
+          cursorColor: Colors.black,
+          onChanged: (String str) {
+            _debounceTimer?.cancel();
+            _debounceTimer = Timer(const Duration(milliseconds: 200), () async {
+              if (mounted) {
+                await searchProcess(str, _searchController.selection);
+              }
+            });
+          },
+          controller: _searchController,
+          decoration: InputDecoration(
+            border: InputBorder.none,
+            focusedBorder: InputBorder.none,
+            enabledBorder: InputBorder.none,
+            errorBorder: InputBorder.none,
+            disabledBorder: InputBorder.none,
+            suffixIcon: IconButton(
+              onPressed: () async {
+                _debounceTimer?.cancel();
+                _searchController.clear();
+                _searchController.selection = const TextSelection(
+                  baseOffset: 0,
+                  extentOffset: 0,
+                );
+                await searchProcess('', _searchController.selection);
+              },
+              icon: const Icon(Icons.clear),
+            ),
+            contentPadding: const EdgeInsets.only(
+              left: 15,
+              bottom: 11,
+              top: 11,
+              right: 15,
+            ),
+            hintText: Translations.instance!.trans('search'),
+          ),
+        ),
+        leading: Container(
+          transform: Matrix4.translationValues(-4, 0, 0),
+          child: SizedBox(
+            width: 40,
+            height: 40,
+            child: RawMaterialButton(
+              onPressed: () {
+                final currentText = _searchController.text.trim();
+                if (currentText != widget.initText.trim()) {
+                  Navigator.pop(context, currentText);
+                } else {
+                  Navigator.pop(context);
+                }
+              },
+              shape: const CircleBorder(),
+              child: Icon(
+                Icons.arrow_back,
+                size: 24,
+                color: Settings.majorColor.value,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  _searchButton() {
+    return Container(
+      height: 40,
+      padding: const EdgeInsets.fromLTRB(8, 2, 8, 2),
+      child: ElevatedButton(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: Settings.majorColor.value,
+        ),
+        child: Text(Translations.instance!.trans('search')),
+        onPressed: () async {
+          var search = HangulAutoRestorer.normalizeQuery(_searchController.text);
+          if (search.split(' ').any((x) => x == 'random')) {
+            search = search.split(' ').where((x) => x != 'random').join(' ');
+            search += ' random:${Random().nextDouble() + 1}';
+          }
+          Navigator.pop(context, search);
+        },
+      ),
+    );
+  }
+
+  Widget _searchPresetBar() {
+    final presets = Settings.searchTagPresets;
+    return Container(
+      height: 44,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      child: Row(
+        children: [
+          Icon(
+            Icons.bookmarks_outlined,
+            size: 16,
+            color: Settings.majorColor.value,
+          ),
+          const SizedBox(width: 6),
+          const Text(
+            '검색 태그 프리셋',
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: presets.isEmpty
+                ? Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      '저장된 프리셋 없음 (길게 눌러 편집)',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.grey.shade500,
+                      ),
+                    ),
+                  )
+                : ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    physics: const BouncingScrollPhysics(),
+                    itemCount: presets.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 6),
+                    itemBuilder: (context, index) {
+                      final preset = presets[index];
+                      return Center(
+                        child: GestureDetector(
+                          onLongPress: () => _showPresetDialog(
+                            editIndex: index,
+                            existing: preset,
+                          ),
+                          child: InputChip(
+                            visualDensity: VisualDensity.compact,
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                            label: Text(
+                              preset.name,
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            tooltip: '${preset.query}\n(길게 눌러 편집)',
+                            deleteIcon: const Icon(Icons.close, size: 14),
+                            onDeleted: () => _deletePreset(index),
+                            onPressed: () => _applyPreset(preset),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+          TextButton.icon(
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            icon: const Icon(Icons.add, size: 16),
+            label: const Text('저장', style: TextStyle(fontSize: 12)),
+            onPressed: () {
+              final currentQuery = _searchController.text.trim();
+              if (currentQuery.isEmpty) {
+                showToast(
+                  level: ToastLevel.warning,
+                  message: '저장할 검색어를 먼저 입력하세요.',
+                );
+                return;
+              }
+              _showPresetDialog(initialQuery: currentQuery);
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _applyPreset(SearchTagPreset preset) async {
+    _debounceTimer?.cancel();
+    _searchController.text = preset.query;
+    _searchController.selection = TextSelection.fromPosition(
+      TextPosition(offset: _searchController.text.length),
+    );
+    await searchProcess(
+      _searchController.text,
+      _searchController.selection,
+    );
+  }
+
+  Future<void> _deletePreset(int index) async {
+    final presets = List<SearchTagPreset>.from(Settings.searchTagPresets);
+    if (index < 0 || index >= presets.length) return;
+    final removed = presets.removeAt(index);
+    await Settings.setSearchTagPresets(presets);
+    if (mounted) {
+      setState(() {});
+      showToast(
+        level: ToastLevel.check,
+        message: '프리셋 "${removed.name}"이(가) 삭제되었습니다.',
+      );
+    }
+  }
+
+  Future<void> _showPresetDialog({
+    int? editIndex,
+    SearchTagPreset? existing,
+    String? initialQuery,
+  }) async {
+    final isEdit = editIndex != null && existing != null;
+    final res = await showDialog<({String action, String name, String query})>(
+      context: context,
+      builder: (_) => _PresetEditDialog(
+        isEdit: isEdit,
+        initialName: isEdit ? existing.name : '',
+        initialQuery: isEdit ? existing.query : (initialQuery ?? ''),
+      ),
+    );
+
+    if (res == null) return;
+
+    if (res.action == 'delete' && isEdit) {
+      await _deletePreset(editIndex);
+      return;
+    }
+
+    if (res.action != 'save') return;
+    final name = res.name;
+    final query = res.query;
+    if (name.isEmpty || query.isEmpty) {
+      showToast(
+        level: ToastLevel.warning,
+        message: '프리셋 이름과 검색어를 모두 입력하세요.',
+      );
+      return;
+    }
+
+    final presets = List<SearchTagPreset>.from(Settings.searchTagPresets);
+    final updated = SearchTagPreset(name: name, query: query);
+    if (isEdit && editIndex < presets.length) {
+      presets[editIndex] = updated;
+    } else {
+      presets.insert(0, updated);
+    }
+    await Settings.setSearchTagPresets(presets);
+    if (mounted) {
+      setState(() {});
+      showToast(
+        level: ToastLevel.check,
+        message: isEdit
+            ? '프리셋 "$name"이(가) 수정되었습니다.'
+            : '프리셋 "$name"이(가) 저장되었습니다.',
+      );
+    }
+  }
+
+  _searchTopPanel() {
+    return Stack(
+      children: [
+        PageView(
+          controller: _topController,
+          children: [_searchAutoCompletePanel(), _searchRelatedPanel()],
+        ),
+        FutureBuilder(
+          future: Future.value(1),
+          builder: (context, snapshot) {
+            if (!snapshot.hasData) return Container();
+
+            return Positioned(
+              bottom: 0.0,
+              left: 0.0,
+              right: 0.0,
+              child: Container(
+                color: null,
+                padding: const EdgeInsets.all(20.0),
+                child: Center(
+                  child: DotsIndicator(
+                    controller: _topController,
+                    itemCount: 2,
+                    onPageSelected: (int page) {
+                      _topController.animateToPage(
+                        page,
+                        duration: _kDuration,
+                        curve: _kCurve,
+                      );
+                    },
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  _searchAutoCompletePanel() {
+    if (_searchLists.isEmpty || _nothing) {
+      return Center(
+        child: Text(
+          _nothing
+              ? Translations.instance!.trans('nosearchresult')
+              : Translations.instance!.trans('inputsearchtoken'),
+        ),
+      );
+    }
+    return _chipListView(_searchLists.map((item) => chip(item)).toList());
+  }
+
+  _searchRelatedPanel() {
+    if (_relatedLists.isEmpty) {
+      return Center(
+        child: Text(Translations.instance!.trans('nosearchresult')),
+      );
+    }
+    return _chipListView(
+      _relatedLists.map((item) => chip(item, true)).toList(),
+    );
+  }
+
+  _chipListView(List<Widget> chips) {
+    final spacing = (Platform.isWindows || Platform.isLinux || Platform.isMacOS)
+        ? 2.0
+        : 4.0;
+    final runSpacing =
+        (Platform.isWindows || Platform.isLinux || Platform.isMacOS)
+        ? 4.0
+        : -10.0;
+
+    return ListView(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      physics: const BouncingScrollPhysics(),
+      children: [
+        Wrap(spacing: spacing, runSpacing: runSpacing, children: chips),
+      ],
+    );
+  }
+
+  _searchBottomPanel() {
+    return Stack(
+      children: [
+        PageView(
+          controller: _bottomController,
+          children: [_searchFavoriteTags(), _searchHistory(), _searchOptionPage()],
+        ),
+        FutureBuilder(
+          future: Future.value(1),
+          builder: (context, snapshot) {
+            if (!snapshot.hasData) return Container();
+            return Positioned(
+              bottom: 0.0,
+              left: 0.0,
+              right: 0.0,
+              child: Container(
+                color: null,
+                padding: const EdgeInsets.all(20.0),
+                child: Center(
+                  child: DotsIndicator(
+                    controller: _bottomController,
+                    itemCount: 3,
+                    onPageSelected: (int page) {
+                      _bottomController.animateToPage(
+                        page,
+                        duration: _kDuration,
+                        curve: _kCurve,
+                      );
+                    },
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  _searchFavoriteTags() {
+    final favs = Settings.favoriteTags.value.where((e) => e.trim().isNotEmpty).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          child: Row(
+            children: [
+              Icon(Icons.star, size: 20, color: Settings.majorColor.value),
+              const SizedBox(width: 8),
+              const Text(
+                '즐겨찾기 태그',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              const Spacer(),
+              if (_searchController.text.trim().isNotEmpty)
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  ),
+                  icon: const Icon(Icons.star_border, size: 16),
+                  label: const Text('현재 태그 추가', style: TextStyle(fontSize: 12)),
+                  onPressed: () async {
+                    final current = _searchController.text.trim();
+                    if (current.isNotEmpty) {
+                      final added = await Settings.toggleFavoriteTag(current);
+                      showToast(
+                        level: ToastLevel.check,
+                        message: added
+                            ? '$current 즐겨찾기에 추가되었습니다.'
+                            : '$current 즐겨찾기에서 제거되었습니다.',
+                      );
+                      setState(() {});
+                    }
+                  },
+                ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: favs.isEmpty
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24.0),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.star_outline, size: 40, color: Colors.grey.shade400),
+                        const SizedBox(height: 8),
+                        Text(
+                          '등록된 즐겨찾기 태그가 없습니다.\n추천 태그를 길게 누르면 즐겨찾기에 등록됩니다.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: Colors.grey.shade500, fontSize: 13),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : ListView(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 36),
+                  physics: const BouncingScrollPhysics(),
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: favs.map((tag) {
+                        return InputChip(
+                          avatar: Icon(Icons.star, size: 16, color: Settings.majorColor.value),
+                          label: Text(tag),
+                          deleteIcon: const Icon(Icons.close, size: 16),
+                          onDeleted: () async {
+                            await Settings.removeFavoriteTag(tag);
+                            setState(() {});
+                          },
+                          onPressed: () async {
+                            final current = _searchController.text.trim();
+                            if (current.isEmpty) {
+                              _searchController.text = '$tag ';
+                            } else if (!current.contains(tag)) {
+                              _searchController.text = '$current $tag ';
+                            }
+                            _searchController.selection = TextSelection.fromPosition(
+                              TextPosition(offset: _searchController.text.length),
+                            );
+                            await searchProcess(
+                              _searchController.text,
+                              _searchController.selection,
+                            );
+                          },
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
+
+  _searchOptionPage() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          return SingleChildScrollView(
+            controller: ScrollController(),
+            child: ConstrainedBox(
+              constraints: constraints.copyWith(
+                minHeight: constraints.maxHeight,
+                maxHeight: double.infinity,
+              ),
+              child: IntrinsicHeight(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    if (Settings.language.value == 'ko')
+                      ListTile(
+                        leading: Icon(
+                          Icons.translate,
+                          color: Settings.majorColor.value,
+                        ),
+                        title: Text(
+                          Translations.instance!.trans('tagtranslation'),
+                        ),
+                        trailing: Switch(
+                          value: Settings.searchTagTranslation.value,
+                          onChanged: (newValue) async {
+                            await Settings.searchTagTranslation.setValue(
+                              newValue,
+                            );
+                            setState(() {});
+                          },
+                          activeTrackColor: Settings.majorColor.value,
+                          activeColor: Settings.majorAccentColor.value,
+                        ),
+                        onTap: () async {
+                          await Settings.searchTagTranslation.setValue(
+                            !Settings.searchTagTranslation.value,
+                          );
+                          setState(() {});
+                        },
+                      ),
+                    if (Settings.language.value == 'ko')
+                      Container(
+                        margin: const EdgeInsets.symmetric(horizontal: 8.0),
+                        width: double.infinity,
+                        height: 1.0,
+                        color: Colors.grey.shade400,
+                      ),
+                    if (Settings.language.value == 'ko')
+                      ListTile(
+                        leading: Icon(
+                          MdiIcons.layersSearch,
+                          color: Settings.majorColor.value,
+                        ),
+                        title: const Text('한글 검색'),
+                        trailing: Switch(
+                          value: Settings.searchUseTranslated.value,
+                          onChanged: (newValue) async {
+                            await Settings.searchUseTranslated.setValue(
+                              newValue,
+                            );
+                            setState(() {});
+                          },
+                          activeTrackColor: Settings.majorColor.value,
+                          activeColor: Settings.majorAccentColor.value,
+                        ),
+                        onTap: () async {
+                          await Settings.searchUseTranslated.setValue(
+                            !Settings.searchUseTranslated.value,
+                          );
+                          setState(() {});
+                        },
+                      ),
+                    if (Settings.language.value == 'ko')
+                      Container(
+                        margin: const EdgeInsets.symmetric(horizontal: 8.0),
+                        width: double.infinity,
+                        height: 1.0,
+                        color: Colors.grey.shade400,
+                      ),
+                    ListTile(
+                      leading: Icon(
+                        MdiIcons.counter,
+                        color: Settings.majorColor.value,
+                      ),
+                      title: Text(Translations.instance!.trans('showcount')),
+                      trailing: Switch(
+                        value: Settings.searchShowCount.value,
+                        onChanged: (newValue) async {
+                          await Settings.searchShowCount.setValue(newValue);
+                          setState(() {});
+                        },
+                        activeTrackColor: Settings.majorColor.value,
+                        activeColor: Settings.majorAccentColor.value,
+                      ),
+                      onTap: () async {
+                        await Settings.searchShowCount.setValue(
+                          !Settings.searchShowCount.value,
+                        );
+                        setState(() {});
+                      },
+                    ),
+                    Container(
+                      margin: const EdgeInsets.symmetric(horizontal: 8.0),
+                      width: double.infinity,
+                      height: 1.0,
+                      color: Colors.grey.shade400,
+                    ),
+                    ListTile(
+                      leading: Icon(
+                        MdiIcons.chartBubble,
+                        color: Settings.majorColor.value,
+                      ),
+                      title: Text(Translations.instance!.trans('fuzzysearch')),
+                      trailing: Switch(
+                        value: Settings.searchUseFuzzy.value,
+                        onChanged: (newValue) async {
+                          await Settings.searchUseFuzzy.setValue(newValue);
+                          setState(() {});
+                        },
+                        activeTrackColor: Settings.majorColor.value,
+                        activeColor: Settings.majorAccentColor.value,
+                      ),
+                      onTap: () async {
+                        await Settings.searchUseFuzzy.setValue(
+                          !Settings.searchUseFuzzy.value,
+                        );
+                        setState(() {});
+                      },
+                    ),
+                    // Container(
+                    //   margin: const EdgeInsets.symmetric(
+                    //     horizontal: 8.0,
+                    //   ),
+                    //   width: double.infinity,
+                    //   height: 1.0,
+                    //   color: Colors.grey.shade400,
+                    // ),
+                    // ListTile(
+                    //   leading: Icon(
+                    //       MdiIcons.viewGridPlusOutline,
+                    //       color: Settings.majorColor.value),
+                    //   title: Slider(
+                    //     activeColor: Settings.majorColor.value
+                    //     inactiveColor: Settings.majorColor.value
+                    //         .withOpacity(0.2),
+                    //     min: 60.0,
+                    //     max: 2000.0,
+                    //     divisions: (2000 - 60) ~/ 30,
+                    //     label:
+                    //         '$_searchResultMaximum${Translations.instance!.trans('tagdisplay')}',
+                    //     onChanged: (double value) {
+                    //       setState(() {
+                    //         _searchResultMaximum =
+                    //             value.toInt();
+                    //       });
+                    //     },
+                    //     value:
+                    //         _searchResultMaximum.toDouble(),
+                    //   ),
+                    // ),
+
+                    // GradientRangeSlider(),
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.bottomLeft,
+                        child: Container(
+                          margin: const EdgeInsets.symmetric(
+                            horizontal: 2,
+                            vertical: 8,
+                          ),
+                          width: double.infinity,
+                          height: 60,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: <Widget>[
+                              Expanded(
+                                child: ElevatedButton(
+                                  style: ElevatedButton.styleFrom(
+                                    foregroundColor: Colors.black,
+                                    backgroundColor: Settings.themeWhat.value
+                                        ? Colors.grey.shade800
+                                        : Colors.grey,
+                                  ),
+                                  child: const Icon(MdiIcons.keyboardBackspace),
+                                  onPressed: () {
+                                    deleteProcess();
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: ElevatedButton(
+                                  style: ElevatedButton.styleFrom(
+                                    foregroundColor: Colors.black,
+                                    backgroundColor: Settings.themeWhat.value
+                                        ? Colors.grey.shade800
+                                        : Colors.grey,
+                                  ),
+                                  child: const Icon(MdiIcons.keyboardSpace),
+                                  onPressed: () {
+                                    spaceProcess();
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  _searchHistory() {
+    return FutureBuilder(
+      future: SearchLogDatabase.getInstance().then(
+        (value) async => await value.getSearchLog(),
+      ),
+      builder: (context, snapshot) {
+        if (!snapshot.hasData) return Container();
+        var logs = (snapshot.data as List<SearchLog>)
+            .where((element) => element.searchWhat() != null)
+            .toList();
+        return ListView.builder(
+          padding: EdgeInsets.zero,
+          itemExtent: 50.0,
+          itemBuilder: (context, index) {
+            if (index == 0) {
+              return Container(
+                alignment: Alignment.centerLeft,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: const Text(
+                  'Search Log',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                ),
+              );
+            }
+            return InkWell(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Flexible(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Text(
+                        logs[index - 1].searchWhat() ?? '',
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 16),
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Text(
+                      logs[index - 1].datetime().toString(),
+                      style: TextStyle(color: Colors.grey.shade600),
+                    ),
+                  ),
+                ],
+              ),
+              onTap: () {
+                setState(() {
+                  _searchController.text = logs[index - 1].searchWhat() ?? '';
+                });
+              },
+            );
+          },
+          itemCount: logs.length + 1,
+        );
+      },
+    );
+  }
+
+  Future<void> searchProcess(String target, TextSelection selection) async {
+    _nothing = false;
+    if (target.trim() == '') {
+      latestToken = '';
+      setState(() {
+        _searchLists.clear();
+      });
+      return;
+    }
+
+    int pos = selection.base.offset - 1;
+    for (; pos > 0; pos--) {
+      if (target[pos] == ' ') {
+        pos++;
+        break;
+      }
+    }
+
+    var last = target.indexOf(' ', pos);
+    var token = target
+        .substring(pos, last == -1 ? target.length : last + 1)
+        .trim();
+
+    if (pos != target.length && (target[pos] == '-' || target[pos] == '(')) {
+      token = token.substring(1);
+      pos++;
+    }
+    if (token == '') {
+      setState(() {
+        _searchLists.clear();
+      });
+      return;
+    }
+
+    if (token.startsWith('female:') ||
+        token.startsWith('male:') ||
+        token.startsWith('tag:')) {
+      _relatedLists =
+          HentaiIndex.getRelatedTag(
+                token.startsWith('tag:')
+                    ? token.split(':').last.replaceAll('_', ' ')
+                    : token.replaceAll('_', ' '),
+              )
+              .map(
+                (e) => (
+                  DisplayedTag(
+                    group: e.$1.split(':').first,
+                    name: e.$1.split(':').last,
+                  ),
+                  (e.$2 * 100).toInt(),
+                ),
+              )
+              .toList();
+    } else if (token.startsWith('series:')) {
+      _relatedLists =
+          HentaiIndex.getRelatedCharacters(
+                token.split(':').last.replaceAll('_', ' '),
+              )
+              .map(
+                (e) => (
+                  DisplayedTag(group: 'character', name: e.$1),
+                  e.$2.toInt(),
+                ),
+              )
+              .toList();
+    } else if (token.startsWith('character:')) {
+      _relatedLists =
+          HentaiIndex.getRelatedSeries(
+                token.split(':').last.replaceAll('_', ' '),
+              )
+              .map(
+                (e) =>
+                    (DisplayedTag(group: 'series', name: e.$1), e.$2.toInt()),
+              )
+              .toList();
+    } else {
+      _relatedLists.clear();
+    }
+
+    _insertPos = pos;
+    _insertLength = token.length;
+    _searchText = target;
+    latestToken = token;
+
+    final effectiveToken = Settings.enableHangulTypoRestore.value
+        ? (HangulAutoRestorer.analyzeToken(token).restoredExpression ?? token)
+        : token;
+    final analyzedTypo = Settings.enableHangulTypoRestore.value
+        ? HangulAutoRestorer.analyzeToken(token)
+        : null;
+
+    final result = <(DisplayedTag, int)>[];
+
+    // 영타로 한글을 친 경우(예: eksehrdutjd -> 단독여성) 또는 한타 접두사(예: ㅔㅁㅎㄷ>100 -> page>100) 즉시 원탭 복원 칩 제공
+    if (analyzedTypo != null) {
+      if (analyzedTypo.restoredExpression != null &&
+          (analyzedTypo.restoredExpression!.contains('>') ||
+              analyzedTypo.restoredExpression!.contains('<') ||
+              analyzedTypo.restoredExpression!.contains('='))) {
+        result.add((
+          DisplayedTag(
+            group: analyzedTypo.normalizedPrefix ?? 'prefix',
+            name: analyzedTypo.restoredExpression!.replaceFirst(
+              '${analyzedTypo.normalizedPrefix ?? ''}',
+              '',
+            ),
+            translated: '오타 복원: ${analyzedTypo.restoredExpression}',
+          ),
+          0,
+        ));
+      } else if (analyzedTypo.normalizedPrefix == null &&
+          analyzedTypo.restoredHangul != null) {
+        result.add((
+          DisplayedTag(
+            group: 'prefix',
+            name: analyzedTypo.restoredHangul!,
+            translated: '한타 복원: ${analyzedTypo.restoredHangul}',
+          ),
+          0,
+        ));
+      }
+    }
+
+    if (effectiveToken == 'page') {
+      result.addAll(
+        [
+          '>',
+          '<',
+          '>=',
+          '<=',
+          '=',
+          '<>',
+        ].map((e) => (DisplayedTag(group: 'page', name: e), 0)),
+      );
+    } else if (effectiveToken == 'id') {
+      result.addAll(
+        [
+          '1000000~2000000',
+          '>=',
+          '<=',
+          '>',
+          '<',
+          '=',
+        ].map((e) => (DisplayedTag(group: 'id', name: e), 0)),
+      );
+    } else if (effectiveToken == 'date') {
+      result.addAll(
+        [
+          '2024-01-01~2024-12-31',
+          '2023~2024',
+          '>=',
+          '<=',
+        ].map((e) => (DisplayedTag(group: 'date', name: e), 0)),
+      );
+    } else if (effectiveToken == 'order') {
+      result.addAll(
+        [
+          'week',
+          'month',
+          'year',
+          'popular',
+          'today',
+          'latest',
+        ].map((e) => (DisplayedTag(group: 'order', name: e), 0)),
+      );
+    }
+
+    if (!Settings.searchUseFuzzy.value) {
+      final searchResult = (await HentaiIndex.queryAutoComplete(
+        effectiveToken,
+        Settings.searchUseTranslated.value,
+      )).take(_searchResultMaximum).toList();
+      if (searchResult.isEmpty && result.isEmpty) _nothing = true;
+      result.addAll(searchResult);
+    } else {
+      final searchResult = (await HentaiIndex.queryAutoCompleteFuzzy(
+        effectiveToken,
+        Settings.searchUseTranslated.value,
+      )).take(_searchResultMaximum).toList();
+      if (searchResult.isEmpty && result.isEmpty) _nothing = true;
+      result.addAll(searchResult);
+    }
+
+    if (latestToken != token) return;
+    setState(() {
+      _searchLists = result;
+    });
+  }
+
+  String latestToken = '';
+
+  Future<void> deleteProcess() async {
+    var text = _searchController.text;
+    var selection = _searchController.selection;
+
+    if (text.trim().isEmpty) return;
+
+    // Delete one token
+    int fpos = selection.base.offset - 1;
+    for (; fpos < text.length; fpos++) {
+      if (text[fpos] == ' ') {
+        break;
+      }
+    }
+
+    int pos = fpos - 1;
+    for (; pos > 0; pos--) {
+      if (text[pos] == ' ') {
+        pos++;
+        break;
+      }
+    }
+
+    text = text.substring(0, pos) + text.substring(fpos);
+    _searchController.text = text;
+    _searchController.selection = TextSelection(
+      baseOffset: pos,
+      extentOffset: pos,
+    );
+    await searchProcess(_searchController.text, _searchController.selection);
+  }
+
+  Future<void> spaceProcess() async {
+    var text = _searchController.text;
+    var selection = _searchController.selection;
+
+    _searchController.text =
+        '${text.substring(0, selection.base.offset)} ${text.substring(selection.base.offset + 1)}';
+    _searchController.selection = TextSelection(
+      baseOffset: selection.baseOffset + 1,
+      extentOffset: selection.baseOffset + 1,
+    );
+    await searchProcess(_searchController.text, _searchController.selection);
+  }
+
+  // Create tag-chip
+  // group, name, counts
+  Widget chip((DisplayedTag, int) info, [bool related = false]) {
+    var tagDisplayed = info.$1.name!.split(':').last;
+    var count = '';
+    Color color = Colors.grey;
+
+    if (Settings.searchTagTranslation.value ||
+        Settings.searchUseTranslated.value) {
+      tagDisplayed = info.$1.getTranslated();
+    }
+
+    if (info.$2 > 0 && Settings.searchShowCount.value) {
+      count = ' (${info.$2.toString() + (related ? '%' : '')})';
+    }
+
+    if (info.$1.group == 'female') {
+      color = Colors.pink;
+    } else if (info.$1.group == 'male') {
+      color = Colors.blue;
+    } else if (info.$1.group == 'prefix') {
+      color = Colors.orange;
+    } else if (info.$1.group == 'language' || info.$1.group == 'lang') {
+      color = Colors.teal;
+    } else if (info.$1.group == 'series') {
+      color = Colors.cyan;
+    } else if (info.$1.group == 'artist' || info.$1.group == 'group') {
+      color = Colors.green.withOpacity(0.6);
+    } else if (info.$1.group == 'type' || info.$1.group == 'page') {
+      color = Colors.orange;
+    }
+
+    var ts = <TextSpan>[];
+    var accColor = Colors.pink;
+
+    if (color == Colors.pink) accColor = Colors.orange;
+
+    if (!Settings.searchUseFuzzy.value &&
+        latestToken != '' &&
+        tagDisplayed.contains(latestToken) &&
+        !related) {
+      ts.add(
+        TextSpan(
+          style: const TextStyle(color: Colors.white),
+          text: tagDisplayed.split(latestToken)[0],
+        ),
+      );
+      ts.add(
+        TextSpan(
+          style: TextStyle(color: accColor, fontWeight: FontWeight.bold),
+          text: latestToken,
+        ),
+      );
+      ts.add(
+        TextSpan(
+          style: const TextStyle(color: Colors.white),
+          text: tagDisplayed.split(latestToken)[1],
+        ),
+      );
+    } else if (!Settings.searchUseFuzzy.value &&
+        latestToken.contains(':') &&
+        latestToken.split(':')[1] != '' &&
+        tagDisplayed.contains(latestToken.split(':')[1]) &&
+        !related) {
+      ts.add(
+        TextSpan(
+          style: const TextStyle(color: Colors.white),
+          text: tagDisplayed.split(latestToken.split(':')[1])[0],
+        ),
+      );
+      ts.add(
+        TextSpan(
+          style: TextStyle(color: accColor, fontWeight: FontWeight.bold),
+          text: latestToken.split(':')[1],
+        ),
+      );
+      ts.add(
+        TextSpan(
+          style: const TextStyle(color: Colors.white),
+          text: tagDisplayed.split(latestToken.split(':')[1])[1],
+        ),
+      );
+    } else if (!Settings.searchUseFuzzy.value &&
+        !Settings.searchUseTranslated.value &&
+        !related) {
+      ts.add(
+        TextSpan(
+          style: const TextStyle(color: Colors.white),
+          text: tagDisplayed,
+        ),
+      );
+    } else if (latestToken != '' && !related) {
+      var route = Distance.levenshteinDistanceRoute(
+        tagDisplayed.runes.toList(),
+        latestToken.runes.toList(),
+      );
+      for (int i = 0; i < tagDisplayed.length; i++) {
+        ts.add(
+          TextSpan(
+            style: TextStyle(
+              color: route[i + 1] == 1 ? accColor : Colors.white,
+              fontWeight: route[i + 1] == 1
+                  ? FontWeight.bold
+                  : FontWeight.normal,
+            ),
+            text: tagDisplayed[i],
+          ),
+        );
+      }
+    } else {
+      ts.add(
+        TextSpan(
+          style: const TextStyle(color: Colors.white),
+          text: tagDisplayed,
+        ),
+      );
+    }
+
+    final tagStr = info.$1.getTag().replaceAll(' ', '_');
+    final isFav = Settings.isFavoriteTag(tagStr);
+
+    var fc = GestureDetector(
+      onLongPress: () async {
+        final added = await Settings.toggleFavoriteTag(tagStr);
+        showToast(
+          level: ToastLevel.check,
+          message: added
+              ? '$tagStr 즐겨찾기에 추가되었습니다.'
+              : '$tagStr 즐겨찾기에서 제거되었습니다.',
+        );
+        setState(() {});
+      },
+      child: RawChip(
+        labelPadding: const EdgeInsets.all(0.0),
+        avatar: CircleAvatar(
+          backgroundColor: isFav ? Colors.amber.shade700 : Colors.grey.shade600,
+          child: isFav
+              ? const Icon(Icons.star, size: 14, color: Colors.white)
+              : Text(info.$1.group![0].toUpperCase()),
+        ),
+      label: RichText(
+        text: TextSpan(
+          style: const TextStyle(color: Colors.white),
+          children: [
+            const TextSpan(text: ' '),
+            TextSpan(children: ts),
+            TextSpan(text: count),
+          ],
+        ),
+      ),
+      backgroundColor: color,
+      elevation: 6.0,
+      shadowColor: Colors.grey[60],
+      padding: const EdgeInsets.all(6.0),
+      onPressed: () async {
+        // Insert text to cursor.
+        if (info.$1.group != 'prefix') {
+          final insert = info.$1.getTag().replaceAll(' ', '_');
+
+          _searchController.text =
+              _searchText!.substring(0, _insertPos) +
+              insert +
+              _searchText!.substring(
+                _insertPos! + _insertLength!,
+                _searchText!.length,
+              );
+          _searchController.selection = TextSelection(
+            baseOffset: _insertPos! + insert.length,
+            extentOffset: _insertPos! + insert.length,
+          );
+
+          if (info.$1.group == 'tag' ||
+              info.$1.group == 'female' ||
+              info.$1.group == 'male') {
+            _relatedLists =
+                HentaiIndex.getRelatedTag(
+                      info.$1.group == 'tag'
+                          ? info.$1.name!.replaceAll('_', ' ')
+                          : info.$1.getTag().replaceAll('_', ' '),
+                    )
+                    .map(
+                      (e) => (
+                        DisplayedTag(
+                          group: e.$1.contains(':')
+                              ? e.$1.split(':').first
+                              : 'tag',
+                          name: e.$1.split(':').last,
+                        ),
+                        (e.$2 * 100).toInt(),
+                      ),
+                    )
+                    .toList();
+            setState(() {});
+          } else if (info.$1.group == 'series') {
+            _relatedLists =
+                HentaiIndex.getRelatedCharacters(
+                      info.$1.name!.replaceAll('_', ' '),
+                    )
+                    .map(
+                      (e) => (
+                        DisplayedTag(group: 'character', name: e.$1),
+                        e.$2.toInt(),
+                      ),
+                    )
+                    .toList();
+            setState(() {});
+          } else if (info.$1.group == 'character') {
+            _relatedLists =
+                HentaiIndex.getRelatedSeries(info.$1.name!.replaceAll('_', ' '))
+                    .map(
+                      (e) => (
+                        DisplayedTag(group: 'series', name: e.$1),
+                        e.$2.toInt(),
+                      ),
+                    )
+                    .toList();
+            setState(() {});
+          }
+        } else {
+          var offset = _searchController.selection.baseOffset;
+          if (offset != -1) {
+            final noColon = info.$1.name == 'random' || info.$1.name == 'page';
+            _searchController.text =
+                _searchController.text.substring(
+                  0,
+                  _searchController.selection.base.offset,
+                ) +
+                info.$1.name! +
+                (info.$1.name == 'random'
+                    ? ' '
+                    : info.$1.name == 'page'
+                    ? ''
+                    : ':') +
+                _searchController.text.substring(
+                  _searchController.selection.base.offset,
+                );
+            _searchController.selection = TextSelection(
+              baseOffset: offset + info.$1.name!.length + (noColon ? 0 : 1),
+              extentOffset: offset + info.$1.name!.length + (noColon ? 0 : 1),
+            );
+          } else {
+            final noColon = info.$1.name == 'random' || info.$1.name == 'page';
+            _searchController.text = info.$1.name! + (noColon ? '' : ':');
+            _searchController.selection = TextSelection(
+              baseOffset: info.$1.name!.length + (noColon ? 0 : 1),
+              extentOffset: info.$1.name!.length + (noColon ? 0 : 1),
+            );
+          }
+          await searchProcess(
+            _searchController.text,
+            _searchController.selection,
+          );
+        }
+      },
+    ),
+  );
+  return fc;
+}
+}
+
+class _PresetEditDialog extends StatefulWidget {
+  final bool isEdit;
+  final String initialName;
+  final String initialQuery;
+
+  const _PresetEditDialog({
+    required this.isEdit,
+    required this.initialName,
+    required this.initialQuery,
+  });
+
+  @override
+  State<_PresetEditDialog> createState() => _PresetEditDialogState();
+}
+
+class _PresetEditDialogState extends State<_PresetEditDialog> {
+  late final TextEditingController _nameController;
+  late final TextEditingController _queryController;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameController = TextEditingController(text: widget.initialName);
+    _queryController = TextEditingController(text: widget.initialQuery);
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _queryController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.isEdit ? '검색 태그 프리셋 편집' : '검색 태그 프리셋 저장'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _nameController,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: '프리셋 이름',
+              hintText: '예: 한국어 순애',
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _queryController,
+            maxLines: 2,
+            decoration: const InputDecoration(
+              labelText: '검색 태그 쿼리',
+              hintText: '예: lang:korean female:vanilla',
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        if (widget.isEdit)
+          TextButton(
+            onPressed: () => Navigator.pop(
+              context,
+              (action: 'delete', name: '', query: ''),
+            ),
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: const Text('삭제'),
+          ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('취소'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(
+            context,
+            (
+              action: 'save',
+              name: _nameController.text.trim(),
+              query: _queryController.text.trim().replaceAll(RegExp(r'\s+'), ' '),
+            ),
+          ),
+          child: const Text('저장'),
+        ),
+      ],
+    );
+  }
+}

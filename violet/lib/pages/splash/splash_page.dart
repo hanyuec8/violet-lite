@@ -1,0 +1,774 @@
+// This source code is a part of Project Violet.
+// Copyright (C) 2020-2024. violet-team. Licensed under the Apache-2.0 License.
+
+import 'dart:async';
+import 'dart:io';
+
+import 'package:connectivity_plus/connectivity_plus.dart';
+// import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:country_pickers/country.dart';
+import 'package:country_pickers/country_pickers.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:firebase_crashlytics/firebase_crashlytics.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_staggered_animations/flutter_staggered_animations.dart';
+import 'package:material_design_icons_flutter/material_design_icons_flutter.dart';
+import 'package:path/path.dart' as path;
+import 'package:path_provider/path_provider.dart';
+import 'package:violet/database/database.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite/sqflite.dart';
+import 'package:violet/component/index.dart';
+import 'package:violet/component/hitomi/population.dart';
+import 'package:violet/component/hitomi/tag_translate.dart';
+import 'package:violet/component/hitomi/artists.dart';
+import 'package:violet/component/hitomi/message_corpus_manager.dart';
+import 'package:violet/database/user/bookmark.dart';
+import 'package:violet/database/user/record.dart';
+import 'package:violet/downloader/isolate_downloader.dart';
+import 'package:violet/locale/locale.dart';
+import 'package:violet/log/act_log.dart';
+import 'package:violet/log/log.dart';
+import 'package:violet/other/dialogs.dart';
+import 'package:violet/other/ex_country.dart';
+import 'package:violet/other/named_color.dart';
+import 'package:violet/pages/database_download/database_download_page.dart';
+// import 'package:violet/script/script_manager.dart';
+import 'package:violet/server/violet_v2.dart';
+import 'package:violet/settings/settings.dart';
+import 'package:violet/variables.dart';
+import 'package:violet/version/sync.dart';
+import 'package:violet/update/update_manager.dart';
+import 'package:violet/widgets/radio_tile.dart';
+
+class SplashPage extends StatefulWidget {
+  final bool switching;
+
+  const SplashPage({super.key, this.switching = false});
+
+  @override
+  State<SplashPage> createState() => _SplashPageState();
+}
+
+enum Database { all, dummy }
+
+bool globalInitialized = false;
+
+class _SplashPageState extends State<SplashPage> {
+  bool showFirst = false;
+  bool animateBox = false;
+  bool languageBox = false;
+  bool showIndicator = false;
+  int chunkDownloadMax = 0;
+  int chunkDownloadProgress = 0;
+  bool backupBookmark = false;
+  bool showMessage = false;
+  String message = '';
+
+  final imgSize = {
+    'dummy': '0MB',
+    'global': '320MB',
+    'ko': '76MB',
+    'en': '100MB',
+    'jp': '165MB',
+    'zh': '85MB',
+  };
+
+  final dbSuppors = {'global', 'ko', 'en', 'jp', 'zh'};
+
+  final imgZipSize = {
+    'dummy': '0MB',
+    'global': '32MB',
+    'ko': '9MB',
+    'en': '10MB',
+    'jp': '18MB',
+    'zh': '9MB',
+  };
+
+  startTime() async {
+    var duration = const Duration(milliseconds: 100);
+    return Timer(duration, navigationPage);
+  }
+
+  Future<void> _ensureDummyDatabase() async {
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final dbPath = Platform.isAndroid || Platform.isIOS
+          ? File('${dir.path}/data/data.db')
+          : Platform.isMacOS
+              ? File('${await getDatabasesPath()}/data.db')
+              : File(path.join(path.dirname(Platform.resolvedExecutable), 'data', 'data.db'));
+      if (!dbPath.existsSync()) {
+        await dbPath.create(recursive: true);
+        final db = await openDatabase(dbPath.path);
+        await db.execute('''CREATE TABLE IF NOT EXISTS HitomiColumnModel (
+          Id integer primary key autoincrement, 
+          Title text, 
+          EHash text,
+          Type text,
+          Artists text,
+          Characters text,
+          Groups text,
+          Language text,
+          Tags text,
+          Uploader text,
+          Published text,
+          Files integer,
+          Class text,
+          ExistOnHitomi integer);
+        ''');
+        await db.close();
+      }
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt('db_exists', 1);
+      await prefs.setString('databasetype', 'dummy');
+      await Settings.useChunkSync.setValue(false);
+      await DataBaseManager.reloadInstance();
+    } catch (e, st) {
+      Logger.error('[Splash-_ensureDummyDatabase] E: $e\n$st');
+    }
+  }
+
+  Future<void> navigationPage() async {
+    setState(() {
+      showMessage = true;
+    });
+
+    // final connectivityResult = await (Connectivity().checkConnectivity());
+
+    if (!globalInitialized) {
+      _changeMessage('init act-logger...');
+      await ActLogger.init();
+      _changeMessage('init settings...');
+      await Settings.init();
+      if (Settings.enableMessageSearch.value &&
+          !MessageCorpusManager.instance.isReady &&
+          !MessageCorpusManager.instance.isBusy) {
+        unawaited(MessageCorpusManager.instance.initIfEnabled());
+      }
+      _changeMessage('loading bookmark...');
+      await Bookmark.load();
+      _changeMessage('loading userdb...');
+      await User.load();
+      await Variables.init();
+      _changeMessage('loading index...');
+      await HentaiIndex.init();
+      _changeMessage('loading translate...');
+      await TagTranslate.init();
+      await Artists.init();
+      // Population은 백그라운드에서 비동기 로딩하여 스플래시 지연을 없앰
+      unawaited(Population.ensureLoaded());
+      // Related(20MB JSON)는 작품 상세페이지에서 필요할 때 온디맨드로 로드됨
+      _changeMessage('init downloader...');
+      await IsolateDownloader.getInstance();
+      _changeMessage('init api...');
+      VioletServerV2.init();
+
+      // this may be slow down to loading
+      _changeMessage('check network...');
+      // if (!connectivityResult.contains(ConnectivityResult.none)) {
+      //   _changeMessage('loading script...');
+      //   await ScriptManager.init();
+      // }
+
+      globalInitialized = true;
+      unawaited(UpdateManager.clearUpdateCache());
+
+      // if (Settings.autobackupBookmark.value) {
+      //   setState(() {
+      //     backupBookmark = true;
+      //   });
+      //   await VioletServer.uploadBookmark();
+      //   setState(() {
+      //     backupBookmark = false;
+      //   });
+      // }
+
+      // if (Platform.isAndroid)
+      //   try {
+      //     await Logger.exportLog();
+      //   } catch (_) {}
+    }
+
+    final prefs = await SharedPreferences.getInstance();
+    if (!widget.switching) {
+      if (prefs.getInt('db_exists') != 1) {
+        _changeMessage('setup database...');
+        await _ensureDummyDatabase();
+      }
+      var connectivityResult = await (Connectivity().checkConnectivity());
+      if (Settings.useChunkSync.value &&
+          !connectivityResult.contains(ConnectivityResult.none)) {
+        try {
+          _changeMessage('check sync...');
+          await SyncManager.checkSyncLatest(true);
+
+          if (!SyncManager.firstSync && SyncManager.chunkRequire) {
+            setState(() {
+              showMessage = false;
+              showIndicator = true;
+            });
+            await SyncManager.doChunkSync((_, len) async {
+              setState(() {
+                chunkDownloadMax = len;
+                chunkDownloadProgress++;
+              });
+            });
+          }
+        } catch (e, st) {
+          // If an error occurs, stops synchronization immediately.
+          if (Platform.isAndroid || Platform.isIOS) {
+            FirebaseCrashlytics.instance.recordError(e, st);
+          }
+          Logger.error(
+            '[Splash-Navigation] E: $e\n'
+            '$st',
+          );
+        }
+      }
+
+      // We must show main page to user anyway
+      if (!mounted) return;
+      Navigator.of(context).pushReplacementNamed('/AfterLoading');
+    } else {
+      setState(() {
+        showMessage = false;
+      });
+      if (!widget.switching) {
+        await Future.delayed(const Duration(milliseconds: 1000));
+      }
+      setState(() {
+        showFirst = true;
+      });
+      await Future.delayed(const Duration(milliseconds: 400));
+      setState(() {
+        animateBox = true;
+      });
+      await Future.delayed(const Duration(milliseconds: 200));
+      setState(() {
+        languageBox = true;
+      });
+      await Future.delayed(const Duration(milliseconds: 500));
+      setState(() {
+        _database = Database.all;
+      });
+    }
+  }
+
+  _changeMessage(String msg) {
+    setState(() {
+      message = msg;
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    startTime();
+  }
+
+  Database? _database;
+
+  void _setDatabase(Database? database) {
+    setState(() {
+      _database = database;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    var height = MediaQuery.of(context).size.height;
+    var width = MediaQuery.of(context).size.width;
+
+    return Scaffold(
+      body: SafeArea(
+        child: Stack(
+          children: <Widget>[
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 1000),
+              curve: Curves.ease,
+              top: showFirst ? 130 : height / 2 - 50,
+              left: width / 2 - 50,
+              child: Image.asset(
+                'assets/images/logo_transparent.png',
+                width: 100,
+                height: 100,
+              ),
+            ),
+            Visibility(
+              visible: showFirst,
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 250),
+                  child: Text(
+                    Translations.instance!.trans('fontsizewarning'),
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+              ),
+            ),
+            _showMessage(),
+            _chunkDownload(),
+            _firstPage(),
+            _dbSelector(),
+            _languageSelector(),
+          ],
+        ),
+      ),
+      backgroundColor: showFirst && !widget.switching
+          ? const Color(0x7FB200ED)
+          : Settings.majorColor.value.withAlpha(200),
+    );
+  }
+
+  _chunkDownload() {
+    final isCheckingSync = message == 'check sync...';
+    final isChunkDownloading =
+        showIndicator &&
+        (chunkDownloadProgress != chunkDownloadMax || chunkDownloadMax == 0);
+    final isExtracting =
+        showIndicator &&
+        chunkDownloadMax != 0 &&
+        chunkDownloadProgress == chunkDownloadMax;
+    final showSkipButton =
+        !backupBookmark &&
+        (isCheckingSync || isChunkDownloading || isExtracting);
+
+    return Stack(
+      children: [
+        Visibility(
+          visible: showIndicator || backupBookmark,
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 120),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.end,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (showIndicator)
+                    const Text(
+                      '<< AutoSync >>',
+                      style: TextStyle(color: Colors.white),
+                    ),
+                  Text(
+                    backupBookmark
+                        ? 'Bookmark Backup...'
+                        : chunkDownloadProgress != chunkDownloadMax ||
+                              chunkDownloadMax == 0
+                        ? 'Chunk downloading...[$chunkDownloadProgress/${SyncManager.getSyncRequiredChunkCount()}]'
+                        : 'Extracting...',
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                  Container(height: 16),
+                  SizedBox(
+                    width: 30,
+                    height: 30,
+                    child: CircularProgressIndicator(
+                      color: Settings.majorColor.value.withAlpha(150),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        Visibility(
+          visible: showSkipButton,
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            child: Padding(
+              padding: const EdgeInsets.only(right: 16, bottom: 56),
+              child: ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: widget.switching
+                      ? Settings.majorColor.value.withAlpha(200)
+                      : Colors.purple.shade400,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                ),
+                onPressed: _onSkipButtonPressed,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Flexible(
+                      child: Text(
+                        Translations.instance!.trans('skip'),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    const Icon(Icons.keyboard_arrow_right),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  _showMessage() {
+    return Visibility(
+      visible: showMessage,
+      child: Align(
+        alignment: Alignment.bottomCenter,
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 120),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              Text(message, style: const TextStyle(color: Colors.white)),
+              Container(height: 16),
+              SizedBox(
+                width: 30,
+                height: 30,
+                child: CircularProgressIndicator(
+                  color: Settings.majorColor.value.withAlpha(150),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  _firstPage() {
+    final translations = Translations.instance!;
+
+    return Visibility(
+      visible: showFirst,
+      child: Align(
+        alignment: Alignment.center,
+        child: Padding(
+          padding: const EdgeInsets.only(top: 140),
+          child: Card(
+            elevation: 100,
+            color: widget.switching
+                ? Settings.majorColor.value.withAlpha(150)
+                : Colors.purple.shade50,
+            child: AnimatedOpacity(
+              opacity: animateBox ? 1.0 : 0,
+              duration: const Duration(milliseconds: 500),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 500),
+                curve: Curves.ease,
+                width: animateBox ? 300 : 300,
+                height: animateBox ? 300 : 0,
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  children: AnimationConfiguration.toStaggeredList(
+                    duration: const Duration(milliseconds: 900),
+                    childAnimationBuilder: (widget) => SlideAnimation(
+                      horizontalOffset: 50.0,
+                      child: FadeInAnimation(child: widget),
+                    ),
+                    children: <Widget>[
+                      _welcomeMessage(),
+                      Container(
+                        padding: const EdgeInsets.symmetric(vertical: 4.0),
+                      ),
+                      RadioTile(
+                        value: Database.all,
+                        groupValue: _database,
+                        setGroupValue: _setDatabase,
+                        title: Text(
+                          translations.trans('dballname'),
+                          style: const TextStyle(fontSize: 14),
+                        ),
+                        subtitle: Text(
+                          '${imgZipSize['global']}${translations.trans('dbdownloadsize')}',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        onLongPress: () {
+                          showOkDialog(
+                            context,
+                            translations
+                                .trans('dballmsg')
+                                .replaceFirst('%s', imgSize['global']!),
+                          );
+                        },
+                      ),
+                      RadioTile(
+                        value: Database.dummy,
+                        groupValue: _database,
+                        setGroupValue: _setDatabase,
+                        title: Text(
+                          'Dummy Database',
+                          style: const TextStyle(fontSize: 14),
+                        ),
+                        subtitle: Text(
+                          '${imgZipSize['dummy']}${translations.trans('dbdownloadsize')}',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        onLongPress: () {
+                          showOkDialog(
+                            context,
+                            translations
+                                .trans('dballmsg')
+                                .replaceFirst('%s', imgSize['global']!),
+                          );
+                        },
+                      ),
+                      _downloadButton(),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  _welcomeMessage() {
+    return Row(
+      children: <Widget>[
+        Icon(
+          MdiIcons.database,
+          size: 50,
+          color: widget.switching
+              ? Settings.majorAccentColor.value.withOpacity(0.8)
+              : Colors.grey,
+        ),
+        Container(padding: const EdgeInsets.all(4)),
+        Expanded(
+          child: Text(
+            widget.switching
+                ? '${Translations.instance!.trans('database')} ${Translations.instance!.trans('switching')}'
+                : Translations.instance!.trans('welcome'),
+            maxLines: 4,
+            style: const TextStyle(
+              fontWeight: FontWeight.bold,
+              color: Colors.white,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  _downloadButton() {
+    return Align(
+      alignment: Alignment.bottomRight,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(0, 0, 16, 0),
+        child: ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: widget.switching
+                ? Settings.majorColor.value.withAlpha(200)
+                : Colors.purple.shade400,
+          ),
+          onPressed: _onDownloadButtonPressed,
+          child: SizedBox(
+            width: 90,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: <Widget>[
+                Text(Translations.instance!.trans('download')),
+                const Icon(Icons.keyboard_arrow_right),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _onDownloadButtonPressed() async {
+    if (_database == Database.all) {
+      if (!await showYesNoDialog(
+        context,
+        Translations.instance!.trans('dbwarn'),
+        Translations.instance!.trans('warning'),
+      )) {
+        return;
+      }
+    }
+    if (widget.switching) {
+      var dir = await getApplicationDocumentsDirectory();
+      try {
+        await ((await openDatabase('${dir.path}/data/data.db')).close());
+        await deleteDatabase('${dir.path}/data/data.db');
+        if (Platform.isAndroid || Platform.isIOS) {
+          if (await Directory('${dir.path}/data').exists()) {
+            await Directory('${dir.path}/data').delete(recursive: true);
+          }
+        }
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(
+        builder: (context) => DataBaseDownloadPage(
+          dbType: _database == Database.all ? 'global' : 'dummy',
+        ),
+      ),
+    );
+  }
+
+  _dbSelector() {
+    return AnimatedOpacity(
+      opacity: languageBox ? 1.0 : 0.0,
+      duration: const Duration(milliseconds: 700),
+      child: Align(
+        alignment: Alignment.bottomCenter,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(0, 0, 0, 100),
+          child: GestureDetector(
+            child: SizedBox(
+              child: Text(
+                Translations.instance!.trans('dbalready'),
+                style: TextStyle(
+                  color: widget.switching
+                      ? Settings.majorAccentColor.value
+                      : Colors.purpleAccent.shade100,
+                  fontSize: 12.0,
+                ),
+              ),
+            ),
+            // onTap: () async {
+            //   var path = await getFile();
+
+            //   if (path == '') return;
+            //   Navigator.of(context).push(MaterialPageRoute(
+            //       builder: (context) => DataBaseDownloadPage(
+            //             dbType: _database == Database.all
+            //                 ? 'global'
+            //                 : Translations.instance!.locale.languageCode,
+            //             isExistsDataBase: true,
+            //             dbPath: path,
+            //           )));
+            // },
+          ),
+        ),
+      ),
+    );
+  }
+
+  _languageSelector() {
+    final isCheckingSync = message == 'check sync...';
+    final isChunkDownloading =
+        showIndicator &&
+        (chunkDownloadProgress != chunkDownloadMax || chunkDownloadMax == 0);
+    final isExtracting =
+        showIndicator &&
+        chunkDownloadMax != 0 &&
+        chunkDownloadProgress == chunkDownloadMax;
+    final showSkipButton =
+        !backupBookmark &&
+        (isCheckingSync || isChunkDownloading || isExtracting);
+    return Visibility(
+      visible: !showSkipButton,
+      child: AnimatedOpacity(
+        opacity: languageBox ? 1.0 : 0.0,
+        duration: const Duration(milliseconds: 700),
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(0, 0, 0, 40),
+            child: InkWell(
+              customBorder: const RoundedRectangleBorder(
+                borderRadius: BorderRadius.all(Radius.circular(8.0)),
+              ),
+              child: const SizedBox(
+                width: 150,
+                height: 50,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: <Widget>[
+                    Icon(Icons.language, size: 35, color: Colors.white70),
+                    Text(
+                      '  Language',
+                      style: TextStyle(
+                        color: Colors.white70,
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              onTap: () {
+                showDialog(
+                  context: context,
+                  builder: (context) => Theme(
+                    data: Theme.of(context).copyWith(primaryColor: Colors.pink),
+                    child: CountryPickerDialog(
+                      titlePadding: const EdgeInsets.symmetric(vertical: 16),
+                      // searchCursorColor: Colors.pinkAccent,
+                      // searchInputDecoration:
+                      //     InputDecoration(hintText: 'Search...'),
+                      // isSearchable: true,
+                      title: const Text('Select Language'),
+                      onValuePicked: (Country country) async {
+                        var exc = country as ExCountry;
+                        await Translations.instance!.load(exc.toString());
+                        await Settings.language.setValue(exc.toString());
+                        await Settings.resetIncludeTags();
+                        setState(() {});
+                      },
+                      itemFilter: (c) => [].contains(c.isoCode),
+                      priorityList: [
+                        ExCountry.create('US'),
+                        ExCountry.create('KR'),
+                        ExCountry.create('JP'),
+                        ExCountry.create('CN', script: 'Hant'),
+                        ExCountry.create('CN', script: 'Hans'),
+                        // ExCountry.create('IT'),
+                        // ExCountry.create('ES'),
+                        // CountryPickerUtils.getCountryByIsoCode('RU'),
+                      ],
+                      itemBuilder: (Country country) {
+                        return Row(
+                          children: <Widget>[
+                            CountryPickerUtils.getDefaultFlagImage(country),
+                            const SizedBox(width: 8.0, height: 30),
+                            Text((country as ExCountry).getDisplayLanguage()),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<String> getFile() async {
+    var filename = (await FilePicker.platform.pickFiles(
+      type: FileType.any,
+    ))!.files.single.path;
+
+    if (filename == null) {
+      if (mounted) {
+        await showOkDialog(
+          context,
+          Translations.instance!.trans('dbalreadyerr'),
+        );
+      }
+      return '';
+    }
+
+    File file;
+    file = File(filename);
+
+    return file.path;
+  }
+
+  void _onSkipButtonPressed() {
+    Navigator.of(context).pushReplacementNamed('/AfterLoading');
+  }
+}

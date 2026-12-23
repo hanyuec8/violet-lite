@@ -1,0 +1,37 @@
+{
+  "name": "violet",
+  "identifier": "xyz.project.violet",
+  "sourceURL": "https://raw.githubusercontent.com/project-violet/violet/dev/violet/AltStore.json",
+  "apps": [
+    {
+      "name": "violet",
+      "bundleIdentifier": "xyz.project.violet",
+      "developerName": "Project Violet",
+      "version": "1.34.4",
+      "versionDate": "2025-10-12T02:08:00",
+      "versionDescription": "version: update version (1.34.4)",
+      "downloadURL": "https://github.com/project-violet/violet/releases/download/1.34.4/Payload.ipa",
+      "localizedDescription": "An unofficial E-Hentai App for iOS.",
+      "iconURL": "https://raw.githubusercontent.com/project-violet/violet/dev/violet/assets/images/logo.png",
+      "tintColor": "289979",
+      "size": 29337546,
+      "permissions": [
+        {
+          "type": "network",
+          "usageDescription": "Needs this permission to access the Internet"
+        }
+      ]
+    }
+  ],
+  "news": [
+    {
+      "title": "violet now available!",
+      "identifier": "violet-now-available",
+      "caption": "Open Source Hentai Viewer App",
+      "tintColor": "289979",
+      "appID": "xyz.project.violet",
+      "date": "2025-10-12",
+      "notify": false
+    }
+  ]
+}

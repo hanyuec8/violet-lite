@@ -1,0 +1,134 @@
+// This source code is a part of Project Violet.
+// Copyright (C) 2020-2024. violet-team. Licensed under the Apache-2.0 License.
+
+import 'dart:isolate';
+
+import 'package:collection/collection.dart';
+import 'package:kdtree/kdtree.dart';
+import 'package:violet/algorithm/disjointset.dart';
+import 'package:violet/algorithm/distance.dart';
+import 'package:violet/src/rust/api/grouping.dart' as rust_grouping;
+import 'package:violet/src/rust/frb_generated.dart';
+
+class Idata {
+  String title;
+  int index;
+
+  Idata({required this.title, required this.index});
+
+  int compareTo(Idata id) {
+    return title.compareTo(id.title);
+  }
+
+  bool operator <(Idata id) {
+    return title.compareTo(id.title) < 0;
+  }
+
+  @override
+  String toString() {
+    return title;
+  }
+}
+
+// I want to cluster those things with only a difference of one or two.
+// Therefore, I don't use a clustering algorithm with a fixed number of kmc or em.
+class HitomiTitleCluster {
+  static bool get _useRust {
+    try {
+      return RustLib.instance.initialized;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static int _distance(dynamic a, dynamic b) {
+    var astr = (a['t'].title as String).trim().replaceAll('(decensored)', '');
+    var bstr = (b['t'].title as String).trim().replaceAll('(decensored)', '');
+
+    // If there is an original title, it is written in front of '|'.
+
+    // Compare similarity word by word. (DO NOT DELETE THIS SHIT.)
+    // var abb = astr.split('|')[0].split(' ');
+    // var bbb = bstr.split('|')[0].split(' ');
+
+    // return Distance.levenshteinDistanceComparable(abb.toList(), bbb.toList());
+
+    astr = astr.split('|')[0];
+    bstr = bstr.split('|')[0];
+
+    return Distance.levenshteinDistance(
+      astr.runes.toList(),
+      bstr.runes.toList(),
+    );
+  }
+
+  // This function compares and clusters the similarity of titles.
+  static List<List<int>> doClustering(List<String> titles) {
+    if (_useRust) {
+      return rust_grouping
+          .clusterTitlesSync(titles: titles)
+          .map((g) => g.toList())
+          .toList();
+    }
+    var ctitles = <Map<String, Idata>>[];
+
+    for (int i = 0; i < titles.length; i++) {
+      var mm = <String, Idata>{};
+      mm['t'] = Idata(title: titles[i], index: i);
+      ctitles.add(mm);
+    }
+
+    var tree = KDTree(ctitles, _distance, ['t']);
+    var maxnode = titles.length;
+
+    if (maxnode > 100) maxnode = 100;
+
+    var groups = <List<int>>[];
+    for (var element in ctitles) {
+      var near = tree.nearest(element, maxnode, 8);
+
+      var rr = <int>[];
+      for (var element in near) {
+        rr.add(element[0]['t'].index);
+      }
+
+      rr.sort();
+      groups.add(rr);
+    }
+
+    // Group By Same Lists
+    var gg = groupBy(groups, (group) => group.join(','));
+    var ds = DisjointSet(titles.length);
+
+    // Join groups
+    gg.forEach((key, value) {
+      for (var element in value[0]) {
+        if (value[0][0] == element) continue;
+        ds.union(value[0][0], element);
+      }
+    });
+
+    var join = <int, List<int>>{};
+    for (int i = 0; i < titles.length; i++) {
+      var v = ds.find(i);
+      if (!join.containsKey(v)) join[v] = <int>[];
+      join[v]!.add(i);
+    }
+
+    var result = join.values.toList();
+
+    return result;
+  }
+
+  /// 메인 UI 스레드 프리징을 방지하기 위한 비동기 백그라운드 클러스터링
+  static Future<List<List<int>>> doClusteringAsync(List<String> titles) async {
+    if (titles.length <= 20) {
+      return doClustering(titles);
+    }
+    if (_useRust) {
+      final groups = await rust_grouping.clusterTitles(titles: titles);
+      return groups.map((g) => g.toList()).toList();
+    }
+    return await Isolate.run(() => doClustering(titles));
+  }
+}

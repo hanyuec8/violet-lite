@@ -1,0 +1,1373 @@
+// This source code is a part of Project Violet.
+// Copyright (C) 2020-2024. violet-team. Licensed under the Apache-2.0 License.
+
+import 'dart:math';
+
+import 'package:community_charts_flutter/community_charts_flutter.dart'
+    as charts;
+import 'package:expandable/expandable.dart';
+import 'package:flare_flutter/flare_actor.dart';
+import 'package:flare_flutter/flare_controls.dart';
+import 'package:flutter/material.dart';
+import 'package:html_unescape/html_unescape_small.dart';
+import 'package:intl/intl.dart';
+import 'package:flutter/cupertino.dart';
+import 'package:provider/provider.dart';
+import 'package:uuid/uuid.dart';
+import 'package:violet/component/hitomi/hybrid_loader.dart';
+import 'package:violet/component/index.dart';
+import 'package:violet/component/hitomi/title_cluster.dart';
+import 'package:violet/component/query_translate.dart';
+import 'package:violet/database/query.dart';
+import 'package:violet/database/user/bookmark.dart';
+import 'package:violet/locale/locale.dart';
+import 'package:violet/log/log.dart';
+import 'package:violet/model/article_list_item.dart';
+import 'package:violet/other/dialogs.dart';
+import 'package:violet/pages/artist_info/article_list_page.dart';
+import 'package:violet/pages/artist_info/series_list_page.dart';
+import 'package:violet/pages/artist_info/similar_list_page.dart';
+import 'package:violet/pages/common/toast.dart';
+import 'package:violet/pages/segment/platform_navigator.dart';
+import 'package:violet/pages/segment/three_article_panel.dart';
+import 'package:violet/server/community/anon.dart';
+import 'package:violet/settings/settings.dart';
+import 'package:violet/style/palette.dart';
+import 'package:violet/util/strings.dart';
+import 'package:violet/widgets/article_item/article_list_item_widget.dart';
+
+class ArtistInfoPage extends StatefulWidget {
+  final String name;
+  final ArtistType type;
+
+  const ArtistInfoPage({super.key, required this.name, required this.type});
+
+  static List<QueryResult> filterByLanguage(
+    List<QueryResult> source,
+    String lang,
+  ) =>
+      _ArtistInfoPageState.filterByLanguage(source, lang);
+
+  @override
+  State<ArtistInfoPage> createState() => _ArtistInfoPageState();
+}
+
+class _ArtistInfoPageState extends State<ArtistInfoPage> {
+  bool qureyLoaded = false;
+  bool isWebMode = true;
+  bool isWebLoading = false;
+  String selectedLanguage = 'korean';
+  final Map<String, List<QueryResult>> _langArticles = {};
+  // This is used for top color bar
+  int femaleTags = 0;
+  int maleTags = 0;
+  int tags = 0;
+  // Artist Articles
+  late List<QueryResult> cc;
+  List<QueryResult> allArticles = <QueryResult>[];
+
+  /// 현재 선택된 언어 필터가 적용된 단일 진실 공급원(SSOT) 작품 목록
+  List<QueryResult> get displayArticles {
+    final source = cc.isNotEmpty ? cc : allArticles;
+    final filtered = selectedLanguage == 'all'
+        ? source
+        : ArtistInfoPage.filterByLanguage(source, selectedLanguage);
+    return filtered.where((e) => !Settings.isExcluded(e)).toList();
+  }
+
+  // Chart component lists
+  late List<(String, int)> lff = <(String, int)>[];
+  late List<(String, int)> lffOrigin;
+  // Similar Aritsts Info
+  late List<(String, double)> similars;
+  late List<(String, double)> similarsAll;
+  late List<(String, double)> relatedCOSSingle;
+  late List<(String, double)> relatedCharacterOrSeries;
+  late List<(String, double)> relatedCOSSingleAll;
+  late List<(String, double)> relatedCharacterOrSeriesAll;
+  // Similar Item Lists
+  List<List<QueryResult>> qrs = [];
+  List<List<QueryResult>> qrsCOSSingle = [];
+  List<List<QueryResult>> qrsCharacterOrSeries = [];
+  // Title clustering
+  late List<List<int>> series;
+  // Comments
+  List<(DateTime, String, String)>? comments;
+
+  bool isBookmarked = false;
+  FlareControls flareController = FlareControls();
+
+  @override
+  void initState() {
+    super.initState();
+
+    selectedLanguage = 'korean';
+
+    cc = <QueryResult>[];
+    allArticles = <QueryResult>[];
+    lffOrigin = <(String, int)>[];
+    similars = <(String, double)>[];
+    similarsAll = <(String, double)>[];
+    relatedCOSSingle = <(String, double)>[];
+    relatedCharacterOrSeries = <(String, double)>[];
+    relatedCOSSingleAll = <(String, double)>[];
+    relatedCharacterOrSeriesAll = <(String, double)>[];
+    series = <List<int>>[];
+
+    Future.delayed(const Duration(milliseconds: 100)).then((value) async {
+      try {
+        isBookmarked = await (await Bookmark.getInstance()).isBookmarkArtist(
+          widget.name,
+          widget.type,
+        );
+      } catch (_) {}
+
+      //
+      //  Get query (기본 언어 인덱스 직결 로딩)
+      //
+      try {
+        final initialArticles = await query(null, selectedLanguage);
+        _langArticles[selectedLanguage] = initialArticles;
+        cc = initialArticles;
+        if (selectedLanguage == 'all') {
+          allArticles = initialArticles;
+        }
+      } catch (e, st) {
+        Logger.error('[ArtistInfoPage-query] E: $e\n$st');
+        cc = <QueryResult>[];
+      }
+
+      // 1차 통계 산출
+      _updateStatistics();
+
+      if (mounted) {
+        setState(() {
+          qureyLoaded = true;
+        });
+      }
+
+      // 백그라운드로 전체 언어 작품 및 통계 보강 로딩
+      Future.microtask(() async {
+        try {
+          if (allArticles.isEmpty) {
+            allArticles = await query(null, 'all');
+            _langArticles['all'] = allArticles;
+          }
+          if (cc.isEmpty && allArticles.isNotEmpty) {
+            final fallback = filterByLanguage(allArticles, selectedLanguage);
+            if (mounted && fallback.isNotEmpty) {
+              setState(() {
+                cc = fallback;
+              });
+            }
+          }
+          _updateStatistics();
+        } catch (_) {}
+      });
+
+      //
+      //  Similar Artists / Group / Series 및 관련 정보 백그라운드 병렬 수집 (메인 UI 블로킹 원천 차단)
+      //
+      Future.microtask(() async {
+        try {
+          switch (widget.type) {
+            case ArtistType.artist:
+              similars = HentaiIndex.calculateSimilarArtists(widget.name);
+              break;
+            case ArtistType.group:
+              similars = HentaiIndex.calculateSimilarGroups(widget.name);
+              break;
+            case ArtistType.uploader:
+              similars = HentaiIndex.calculateSimilarUploaders(widget.name);
+              break;
+            case ArtistType.series:
+              similars = HentaiIndex.calculateSimilarSeries(widget.name);
+              break;
+            case ArtistType.character:
+              similars = HentaiIndex.calculateSimilarCharacter(widget.name);
+              break;
+          }
+
+          similarsAll = similars;
+          similars = similars.take(6).toList();
+
+          await querySimilars(similars, widget.type, qrs);
+        } catch (e, st) {
+          Logger.error('[ArtistInfoPage-Similars] E: $e\n$st');
+        }
+
+        if (widget.type.isCharacter || widget.type.isSeries) {
+          try {
+            if (widget.type.isCharacter) {
+              relatedCharacterOrSeriesAll =
+                  HentaiIndex.calculateRelatedSeriesCharacter(widget.name);
+              relatedCOSSingleAll = HentaiIndex.getRelatedSeries(widget.name);
+            } else {
+              relatedCharacterOrSeriesAll =
+                  HentaiIndex.calculateRelatedCharacterSeries(widget.name);
+              relatedCOSSingleAll = HentaiIndex.getRelatedCharacters(widget.name);
+            }
+            relatedCharacterOrSeries =
+                relatedCharacterOrSeriesAll.take(6).toList();
+            relatedCOSSingle = relatedCOSSingleAll.take(6).toList();
+
+            await Future.wait([
+              querySimilars(
+                relatedCharacterOrSeries,
+                widget.type,
+                qrsCharacterOrSeries,
+              ),
+              querySimilars(relatedCOSSingle, widget.type, qrsCOSSingle),
+            ]);
+          } catch (e, st) {
+            Logger.error('[ArtistInfoPage-Related] E: $e\n$st');
+          }
+        }
+
+        if (mounted) {
+          setState(() {});
+        }
+
+        if (mounted) await readComments();
+      });
+
+      Future.delayed(const Duration(milliseconds: 300)).then((value) {
+        if (!mounted) return;
+        ec.expanded = true;
+        commentAreaEC.expanded = true;
+      });
+    });
+  }
+
+  Future<void> readComments() async {
+    final tcomments =
+        (await VioletCommunityAnonymous.getArtistComments(
+              '${widget.type.name}:${widget.name}',
+            ))['result']
+            as List<dynamic>;
+
+    comments = tcomments
+        .map(
+          (e) => (
+            DateTime.parse(e['TimeStamp']),
+            e['UserAppId'] as String,
+            e['Body'] as String,
+          ),
+        )
+        .toList()
+        .reversed
+        .toList();
+
+    if (comments!.isNotEmpty) setState(() {});
+  }
+
+  Future<void> querySimilars(
+    List<(String, double)> similars,
+    ArtistType type,
+    List<List<QueryResult>> qrs,
+  ) async {
+    final futures = similars.map((item) async {
+      try {
+        return await queryDedupedArtistArticles(type, item.$1)
+            .timeout(const Duration(milliseconds: 1000), onTimeout: () => <QueryResult>[]);
+      } catch (_) {
+        return <QueryResult>[];
+      }
+    });
+    final results = await Future.wait(futures);
+    qrs.clear();
+    qrs.addAll(results);
+    if (mounted) setState(() {});
+  }
+
+  Future<List<QueryResult>> query([bool? forceWeb, String? lang]) async {
+    final useWeb = forceWeb ?? isWebMode;
+    final targetLang = lang ?? selectedLanguage;
+    List<QueryResult> results = <QueryResult>[];
+
+    if (useWeb) {
+      try {
+        final hybridResults = await HybridLoader.fetchArtistArticlesHybrid(
+          name: widget.name,
+          type: widget.type.name,
+          language: targetLang,
+        );
+        if (hybridResults.isNotEmpty) {
+          results = hybridResults;
+        }
+      } catch (e, st) {
+        Logger.error('[ArtistInfoPage-HybridQuery] E: $e\n$st');
+      }
+    }
+
+    if (results.isEmpty) {
+      try {
+        final token = '${widget.type.name}:${widget.name.replaceAll(' ', '_')}';
+        final langToken = targetLang != 'all' ? 'language:$targetLang' : '';
+        final query = translate2query(
+          '$token $langToken ${Settings.includeTags.value} ${Settings.serializedExcludeTags}'.trim(),
+        );
+        final qm = await QueryManager.query('$query ORDER BY Id DESC');
+        results = qm.results ?? <QueryResult>[];
+      } catch (e, st) {
+        Logger.error('[ArtistInfoPage-DbQuery] E: $e\n$st');
+      }
+    }
+
+    if (targetLang != 'all') {
+      return ArtistInfoPage.filterByLanguage(results, targetLang);
+    }
+    return results;
+  }
+
+  void _updateStatistics() {
+    try {
+      final clusterSource = allArticles.isNotEmpty ? allArticles : cc;
+      final titles = clusterSource.map((e) => e.title() as String).toList();
+      if (titles.length <= 20) {
+        series = HitomiTitleCluster.doClustering(titles);
+      } else {
+        HitomiTitleCluster.doClusteringAsync(titles).then((clustered) {
+          if (mounted) {
+            setState(() {
+              series = clustered;
+            });
+          }
+        }).catchError((_) {});
+      }
+    } catch (_) {
+      series = <List<int>>[];
+    }
+
+    try {
+      var ffstat = <String, int>{};
+      final statSource = allArticles.isNotEmpty ? allArticles : cc;
+      femaleTags = 0;
+      maleTags = 0;
+      tags = 0;
+      lff = <(String, int)>[];
+
+      for (var element in statSource) {
+        if (element.tags() == null) continue;
+        (element.tags() as String)
+            .split('|')
+            .where((element) => element != '')
+            .forEach((element) {
+              if (element.startsWith('female:')) {
+                femaleTags += 1;
+              } else if (element.startsWith('male:')) {
+                maleTags += 1;
+              } else {
+                tags += 1;
+              }
+
+              if (!ffstat.containsKey(element)) ffstat[element] = 0;
+              ffstat[element] = ffstat[element]! + 1;
+            });
+      }
+
+      ffstat.forEach((key, value) {
+        lff.add((key, value));
+      });
+      lff.sort((x, y) {
+        final c = y.$2.compareTo(x.$2);
+        return c != 0 ? c : x.$1.compareTo(y.$1);
+      });
+
+      lffOrigin = lff;
+      lff = lff.take(5).toList();
+
+      if (femaleTags + maleTags + tags == 0) tags = 0;
+      if (mounted) setState(() {});
+    } catch (_) {}
+  }
+
+  Future<void> toggleMode(bool webMode) async {
+    if (isWebMode == webMode && qureyLoaded && !isWebLoading) return;
+    if (!mounted) return;
+    setState(() {
+      isWebMode = webMode;
+      isWebLoading = true;
+      _langArticles.clear(); // 모드 전환 시 캐시 초기화
+    });
+    try {
+      final fetched = await query(webMode, selectedLanguage);
+      _langArticles[selectedLanguage] = fetched;
+      if (mounted) {
+        setState(() {
+          cc = fetched;
+          isWebLoading = false;
+        });
+      }
+      _updateStatistics();
+
+      // 전체 통계 백그라운드 갱신
+      Future.microtask(() async {
+        try {
+          allArticles = await query(webMode, 'all');
+          _langArticles['all'] = allArticles;
+          _updateStatistics();
+        } catch (_) {}
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          isWebLoading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> toggleLanguage(String lang) async {
+    if (selectedLanguage == lang && !isWebLoading) return;
+    if (!mounted) return;
+
+    // 1. 이미 메모리 캐시에 존재하는 경우 0ms 즉시 표시
+    if (_langArticles.containsKey(lang)) {
+      setState(() {
+        selectedLanguage = lang;
+        cc = _langArticles[lang]!;
+      });
+      return;
+    }
+
+    setState(() {
+      selectedLanguage = lang;
+      isWebLoading = true;
+    });
+
+    try {
+      final fetched = await query(isWebMode, lang);
+      _langArticles[lang] = fetched;
+      if (mounted) {
+        setState(() {
+          if (fetched.isNotEmpty) {
+            cc = fetched;
+          } else if (allArticles.isNotEmpty) {
+            // 해당 언어 인덱스 0건 시 allArticles에서 fallback 필터링
+            final filtered = filterByLanguage(allArticles, lang);
+            cc = filtered;
+          } else {
+            cc = <QueryResult>[];
+          }
+          isWebLoading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          isWebLoading = false;
+        });
+      }
+    }
+  }
+
+  static List<QueryResult> filterByLanguage(
+    List<QueryResult> source,
+    String lang,
+  ) {
+    if (lang == 'all') return List.from(source);
+    final target = lang.toLowerCase();
+
+    return source.where((element) {
+      // 1. language() field check
+      try {
+        final l = element.language()?.toString().toLowerCase().trim();
+        if (l != null && l.isNotEmpty && l != 'n/a') {
+          if (l == target || l.contains(target)) return true;
+        }
+      } catch (_) {}
+
+      // 2. tags() field check
+      try {
+        final t = element.tags()?.toString().toLowerCase();
+        if (t != null && t.isNotEmpty) {
+          final tagList = t.split('|');
+          for (final tag in tagList) {
+            final trimmed = tag.trim();
+            if (trimmed == target ||
+                trimmed == 'language:$target' ||
+                trimmed.endsWith(':$target')) {
+              return true;
+            }
+          }
+        }
+      } catch (_) {}
+
+      // 3. title fallback
+      try {
+        final title = element.title()?.toString().toLowerCase() ?? '';
+        if (target == 'korean') {
+          if (title.contains('[한국어]') ||
+              title.contains('(한국어)') ||
+              title.contains('[korean') ||
+              title.contains('(korean') ||
+              title.contains('한국어') ||
+              title.contains('korean translated')) {
+            return true;
+          }
+        } else if (target == 'japanese') {
+          if (title.contains('[japanese') ||
+              title.contains('(japanese') ||
+              title.contains('[일본어]') ||
+              title.contains('(일본어)')) {
+            return true;
+          }
+        } else if (target == 'english') {
+          if (title.contains('[english') ||
+              title.contains('(english') ||
+              title.contains('[영어]') ||
+              title.contains('(영어)')) {
+            return true;
+          }
+        } else if (target == 'chinese') {
+          if (title.contains('[chinese') ||
+              title.contains('(chinese') ||
+              title.contains('[중국어]') ||
+              title.contains('(중국어)')) {
+            return true;
+          }
+        }
+      } catch (_) {}
+
+      return false;
+    }).toList();
+  }
+
+  Widget languageSelector() {
+    final langs = [
+      ('all', '전체'),
+      ('korean', '한국어'),
+      ('japanese', '일본어'),
+      ('english', '영어'),
+      ('chinese', '중국어'),
+    ];
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 2.0, bottom: 6.0),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        padding: const EdgeInsets.symmetric(horizontal: 16.0),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: langs.map((item) {
+            final isSelected = selectedLanguage == item.$1;
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 3.0),
+              child: ChoiceChip(
+                label: Text(
+                  item.$2,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                    color: isSelected ? Colors.white : null,
+                  ),
+                ),
+                selected: isSelected,
+                selectedColor: Settings.majorColor.value,
+                onSelected: (selected) {
+                  if (selected) {
+                    toggleLanguage(item.$1);
+                  }
+                },
+              ),
+            );
+          }).toList(),
+        ),
+      ),
+    );
+  }
+
+  Widget modeSelector() {
+    return Padding(
+      padding: const EdgeInsets.only(top: 8.0, bottom: 4.0),
+      child: CupertinoSlidingSegmentedControl<bool>(
+        groupValue: isWebMode,
+        children: {
+          false: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 4.0),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: const [
+                Icon(Icons.storage, size: 15),
+                SizedBox(width: 4),
+                Text('DB (과거)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+              ],
+            ),
+          ),
+          true: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 4.0),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.public, size: 15),
+                const SizedBox(width: 4),
+                Text(
+                  'Web (최신)',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                    color: isWebMode ? Settings.majorColor.value : null,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        },
+        onValueChanged: (val) {
+          if (val != null) {
+            toggleMode(val);
+          }
+        },
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final width = MediaQuery.of(context).size.width;
+    final height =
+        MediaQuery.of(context).size.height - MediaQuery.of(context).padding.top;
+    final mediaQuery = MediaQuery.of(context);
+    return Container(
+      color: Palette.themeColor,
+      child: Padding(
+        // padding: EdgeInsets.all(0),
+        padding: EdgeInsets.only(
+          top: MediaQuery.of(context).padding.top,
+          bottom: (mediaQuery.padding + mediaQuery.viewInsets).bottom,
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: <Widget>[
+            Card(
+              elevation: 5,
+              color: Palette.themeColor,
+              child: SizedBox(
+                width: width - 16,
+                height:
+                    height -
+                    16 -
+                    (mediaQuery.padding + mediaQuery.viewInsets).bottom,
+                child: Container(
+                  child: qureyLoaded
+                      ? SingleChildScrollView(
+                          child: Column(
+                            children: <Widget>[
+                              Container(height: 16),
+                              nameArea(),
+                              modeSelector(),
+                              languageSelector(),
+                              if (isWebLoading)
+                                const Padding(
+                                  padding: EdgeInsets.symmetric(vertical: 40.0),
+                                  child: Center(
+                                    child: SizedBox(
+                                      width: 36,
+                                      height: 36,
+                                      child: CircularProgressIndicator(),
+                                    ),
+                                  ),
+                                )
+                              else
+                                queryResult(),
+                            ],
+                          ),
+                        )
+                      : Column(
+                          children: <Widget>[
+                            Container(height: 16),
+                            nameArea(),
+                            modeSelector(),
+                            languageSelector(),
+                            const Expanded(
+                              child: Align(
+                                alignment: Alignment.center,
+                                child: SizedBox(
+                                  width: 50,
+                                  height: 50,
+                                  child: CircularProgressIndicator(),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget nameArea() {
+    return GestureDetector(
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          SizedBox(
+            width: 28,
+            height: 28,
+            child: FlareActor(
+              'assets/flare/likeUtsua.flr',
+              animation: isBookmarked ? 'Like' : 'IdleUnlike',
+              controller: flareController,
+            ),
+          ),
+          Text(
+            '${widget.type.name.titlecase()}: ${widget.name}',
+            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+          ),
+        ],
+      ),
+      onTap: () async {
+        isBookmarked = !isBookmarked;
+
+        showToast(
+          level: ToastLevel.check,
+          message:
+              '${widget.name}${Translations.instance!.trans(isBookmarked ? 'addtobookmark' : 'removetobookmark')}',
+        );
+
+        if (!isBookmarked) {
+          await (await Bookmark.getInstance()).unbookmarkArtist(
+            widget.name,
+            widget.type,
+          );
+          flareController.play('Unlike');
+        } else {
+          await (await Bookmark.getInstance()).bookmarkArtist(
+            widget.name,
+            widget.type,
+          );
+          flareController.play('Like');
+        }
+      },
+    );
+  }
+
+  bool isExpanded = false;
+
+  Widget queryResult() {
+    final width = MediaQuery.of(context).size.width;
+    final maxItemCount =
+        MediaQuery.of(context).orientation == Orientation.landscape ? 8 : 6;
+    final axis1 = charts.AxisSpec<String>(
+      renderSpec: charts.GridlineRendererSpec(
+        labelStyle: charts.TextStyleSpec(
+          fontSize: isExpanded ? 10 : 14,
+          color: charts.MaterialPalette.white,
+        ),
+        lineStyle: const charts.LineStyleSpec(
+          color: charts.MaterialPalette.transparent,
+        ),
+      ),
+    );
+    const axis2 = charts.NumericAxisSpec(
+      renderSpec: charts.GridlineRendererSpec(
+        labelStyle: charts.TextStyleSpec(
+          fontSize: 10,
+          color: charts.MaterialPalette.white,
+        ),
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        if (femaleTags + maleTags + tags > 0)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(64, 16, 64, 0),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8.0),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    flex: femaleTags,
+                    child: Container(height: 8, color: Colors.pink),
+                  ),
+                  Expanded(
+                    flex: maleTags,
+                    child: Container(height: 8, color: Colors.blue),
+                  ),
+                  Expanded(
+                    flex: tags,
+                    child: Container(height: 8, color: Colors.grey),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        if (lff.isNotEmpty) ...[
+          Container(padding: const EdgeInsets.all(4)),
+          InkWell(
+            child: SizedBox(
+              width: width - 16 - 32,
+              height: isExpanded
+                  ? lff.length * 14.0 + 10
+                  : lff.length * 22.0 + 10,
+              child: charts.BarChart(
+                [
+                  charts.Series<(String, int), String>(
+                    id: 'Sales',
+                    data: lff,
+                    domainFn: ((String, int) sales, f) => sales.$1.contains(':')
+                        ? sales.$1.split(':')[1]
+                        : sales.$1,
+                    measureFn: ((String, int) sales, _) => sales.$2,
+                    colorFn: ((String, int) sales, _) {
+                      if (sales.$1.startsWith('female:')) {
+                        return charts.MaterialPalette.pink.shadeDefault;
+                      } else if (sales.$1.startsWith('male:')) {
+                        return charts.MaterialPalette.blue.shadeDefault;
+                      } else {
+                        return charts.MaterialPalette.gray.shadeDefault;
+                      }
+                    },
+                  ),
+                ],
+                primaryMeasureAxis: Settings.themeWhat.value ? axis2 : null,
+                domainAxis: Settings.themeWhat.value ? axis1 : null,
+                animate: true,
+                vertical: false,
+              ),
+            ),
+            onTap: () {},
+            onTapCancel: () {
+              isExpanded = !isExpanded;
+              if (isExpanded) {
+                lff = lffOrigin;
+              } else {
+                lff = lffOrigin.take(5).toList();
+              }
+              setState(() {});
+            },
+          ),
+        ],
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+          child: Text(
+            '${Translations.instance!.trans('articles')} (${displayArticles.length})',
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+        articleArea(),
+        Visibility(
+          visible: displayArticles.length > maxItemCount,
+          child: more(
+            () => ArticleListPage(
+              cc: displayArticles,
+              initialLanguage: selectedLanguage,
+              artistName: widget.name,
+              artistType: widget.type,
+              isWebMode: isWebMode,
+              initialLangCache: _langArticles,
+              name: '${widget.type.name.titlecase()}: ${widget.name}',
+            ),
+          ),
+        ),
+        ExpandableNotifier(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4.0),
+            child: ScrollOnExpand(
+              child: ExpandablePanel(
+                theme: ExpandableThemeData(
+                  iconColor: Settings.themeWhat.value
+                      ? Colors.white
+                      : Colors.grey,
+                  animationDuration: const Duration(milliseconds: 500),
+                ),
+                header: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 12, 0, 0),
+                  child: Text(
+                    '${Translations.instance!.trans('comment')} (${(comments != null ? comments!.length : 0)})',
+                  ),
+                ),
+                expanded: commentArea(),
+                collapsed: Container(),
+              ),
+            ),
+          ),
+        ),
+        widget.type.isCharacter || widget.type.isSeries
+            ? ExpandableNotifier(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4.0),
+                  child: ScrollOnExpand(
+                    child: ExpandablePanel(
+                      theme: ExpandableThemeData(
+                        iconColor: Settings.themeWhat.value
+                            ? Colors.white
+                            : Colors.grey,
+                        animationDuration: const Duration(milliseconds: 500),
+                      ),
+                      header: Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 12, 0, 0),
+                        child: Text(
+                          '${Translations.instance!.trans('related')} ${widget.type.isSeries ? Translations.instance!.trans('iseries') : Translations.instance!.trans('icharacter')}',
+                        ),
+                      ),
+                      expanded: relatedArea(),
+                      collapsed: Container(),
+                    ),
+                  ),
+                ),
+              )
+            : Container(),
+        widget.type.isCharacter || widget.type.isSeries
+            ? ExpandableNotifier(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4.0),
+                  child: ScrollOnExpand(
+                    child: ExpandablePanel(
+                      theme: ExpandableThemeData(
+                        iconColor: Settings.themeWhat.value
+                            ? Colors.white
+                            : Colors.grey,
+                        animationDuration: const Duration(milliseconds: 500),
+                      ),
+                      header: Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 12, 0, 0),
+                        child: Text(
+                          '${Translations.instance!.trans('related')} ${widget.type.isCharacter ? Translations.instance!.trans('iseries') : Translations.instance!.trans('icharacter')}',
+                        ),
+                      ),
+                      expanded: relatedSingleArea(),
+                      collapsed: Container(),
+                    ),
+                  ),
+                ),
+              )
+            : Container(),
+        ExpandableNotifier(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4.0),
+            child: ScrollOnExpand(
+              child: ExpandablePanel(
+                theme: ExpandableThemeData(
+                  iconColor: Settings.themeWhat.value
+                      ? Colors.white
+                      : Colors.grey,
+                  animationDuration: const Duration(milliseconds: 500),
+                ),
+                header: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 12, 0, 0),
+                  child: Text(
+                    '${Translations.instance!.trans('similar')} ${widget.type.isGroup
+                        ? Translations.instance!.trans('igroups')
+                        : widget.type.isUploader
+                        ? Translations.instance!.trans('iuploader')
+                        : widget.type.isSeries
+                        ? Translations.instance!.trans('iseries')
+                        : widget.type.isCharacter
+                        ? Translations.instance!.trans('icharacter')
+                        : Translations.instance!.trans('iartists')}',
+                  ),
+                ),
+                expanded: similarArea(),
+                collapsed: Container(),
+              ),
+            ),
+          ),
+        ),
+        ExpandableNotifier(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4.0),
+            child: ScrollOnExpand(
+              child: ExpandablePanel(
+                theme: ExpandableThemeData(
+                  iconColor: Settings.themeWhat.value
+                      ? Colors.white
+                      : Colors.grey,
+                  animationDuration: const Duration(milliseconds: 500),
+                ),
+                header: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 12, 0, 0),
+                  child: Text(
+                    '${Translations.instance!.trans('series')} (${series.length})',
+                  ),
+                ),
+                expanded: seriesArea(),
+                collapsed: Container(),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  ExpandableController ec = ExpandableController();
+  ExpandableController commentAreaEC = ExpandableController();
+
+  Widget more(Widget Function() what) {
+    return SizedBox(
+      height: 60,
+      child: InkWell(
+        onTap: () async {
+          PlatformNavigator.navigateSlide(context, what(), opaque: false);
+        },
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [Text(Translations.instance!.trans('more'))],
+        ),
+      ),
+    );
+  }
+
+  Widget articleArea() {
+    if (isWebLoading) {
+      return Container(
+        height: 160,
+        alignment: Alignment.center,
+        child: const CircularProgressIndicator(),
+      );
+    }
+
+    final articles = displayArticles;
+
+    if (qureyLoaded && articles.isEmpty) {
+      final langName = selectedLanguage == 'all'
+          ? ''
+          : (selectedLanguage == 'korean'
+              ? '한국어'
+              : selectedLanguage == 'japanese'
+                  ? '일본어'
+                  : selectedLanguage == 'english'
+                      ? '영어'
+                      : selectedLanguage == 'chinese'
+                          ? '중국어'
+                          : selectedLanguage);
+      final emptyText = langName.isNotEmpty
+          ? '$langName 작품이 없습니다'
+          : '작품이 없습니다';
+
+      return Container(
+        padding: const EdgeInsets.symmetric(vertical: 36),
+        alignment: Alignment.center,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              Icons.search_off,
+              size: 44,
+              color: Settings.themeWhat.value
+                  ? Colors.grey.shade600
+                  : Colors.grey.shade400,
+            ),
+            const SizedBox(height: 10),
+            Text(
+              emptyText,
+              style: TextStyle(
+                fontSize: 14,
+                color: Settings.themeWhat.value
+                    ? Colors.grey.shade400
+                    : Colors.grey.shade600,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final windowWidth = MediaQuery.of(context).size.width;
+    final columnCount =
+        MediaQuery.of(context).orientation == Orientation.landscape ? 4 : 3;
+    final maxItemCount =
+        MediaQuery.of(context).orientation == Orientation.landscape ? 8 : 6;
+    final displayCount = min(articles.length, maxItemCount);
+
+    final gridSignature = articles
+        .take(displayCount)
+        .map((e) => e.id())
+        .join('_');
+
+    return GridView.builder(
+      key: ValueKey('artist_articles_${selectedLanguage}_$gridSignature'),
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+      itemCount: displayCount,
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: columnCount,
+        crossAxisSpacing: 8,
+        mainAxisSpacing: 8,
+        childAspectRatio: 3 / 4,
+      ),
+      itemBuilder: (context, index) {
+        return Align(
+          key: ValueKey(
+            'artist_article_${selectedLanguage}_${articles[index].id()}',
+          ),
+          alignment: Alignment.bottomCenter,
+          child: SizedBox(
+            child: Provider<ArticleListItem>.value(
+              value: ArticleListItem.fromArticleListItem(
+                queryResult: articles[index],
+                showDetail: false,
+                addBottomPadding: false,
+                width: (windowWidth - 4.0) / columnCount,
+                thumbnailTag: const Uuid().v4(),
+                usableTabList: articles,
+              ),
+              child: const ArticleListItemWidget(),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget similarArea() {
+    return ListView.builder(
+      padding: const EdgeInsets.all(0),
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: similars.length + 1,
+      itemBuilder: (BuildContext ctxt, int index) {
+        if (index == similars.length) {
+          return more(
+            () => SimilarListPage(similarsAll: similarsAll, type: widget.type),
+          );
+        }
+        var e = similars[index];
+        var qq = qrs[index];
+
+        return ThreeArticlePanel(
+          tappedRoute: () => ArtistInfoPage(type: widget.type, name: e.$1),
+          title:
+              ' ${e.$1} (${HentaiIndex.getArticleCount(widget.type.name, e.$1).toString()})',
+          count:
+              '${Translations.instance!.trans('score')}: ${e.$2.toStringAsFixed(1)} ',
+          articles: qq,
+        );
+      },
+    );
+  }
+
+  Widget seriesArea() {
+    var unescape = HtmlUnescape();
+    final clusterSource = allArticles.isNotEmpty ? allArticles : cc;
+    return ListView.builder(
+      padding: const EdgeInsets.all(0),
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: min(series.length, 6) + (series.length > 6 ? 1 : 0),
+      itemBuilder: (BuildContext ctxt, int index) {
+        if (index == 6) {
+          return more(() => SeriesListPage(cc: clusterSource, series: series));
+        }
+        var e = series[index];
+        final validArticles = e
+            .where((idx) => idx < clusterSource.length)
+            .map((idx) => clusterSource[idx])
+            .toList();
+        if (validArticles.isEmpty) return const SizedBox.shrink();
+
+        return ThreeArticlePanel(
+          tappedRoute: () =>
+              ArticleListPage(cc: validArticles, name: 'Series'),
+          title: ' ${unescape.convert(validArticles[0].title())}',
+          count: '${validArticles.length} ',
+          articles: validArticles,
+        );
+      },
+    );
+  }
+
+  Widget commentArea() {
+    if (comments != null && comments!.isNotEmpty) {
+      var children = List<Widget>.from(
+        comments!.map((e) {
+          return InkWell(
+            onTap: () async {
+              AlertDialog alert = AlertDialog(content: SelectableText(e.$3));
+              await showDialog(
+                context: context,
+                builder: (BuildContext context) {
+                  return alert;
+                },
+              );
+            },
+            splashColor: Colors.white,
+            child: ListTile(
+              title: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: <Widget>[
+                  Text(e.$2.substring(0, 6)),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: Text(
+                        DateFormat('yyyy-MM-dd HH:mm').format(e.$1.toLocal()),
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              subtitle: Text(e.$3),
+            ),
+          );
+        }),
+      );
+
+      return Padding(
+        padding: const EdgeInsets.only(top: 8, bottom: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: children + [comment(context)],
+        ),
+      );
+    } else {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              SizedBox(
+                width: 100,
+                height: 100,
+                child: Align(
+                  child: Text(
+                    Translations.instance!.trans('nocomment'),
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          comment(context),
+        ],
+      );
+    }
+  }
+
+  Widget comment(BuildContext context) {
+    return InkWell(
+      onTap: () async {
+        TextEditingController text = TextEditingController();
+        Widget okButton = TextButton(
+          style: TextButton.styleFrom(
+            foregroundColor: Settings.majorColor.value,
+          ),
+          child: Text(Translations.instance!.trans('ok')),
+          onPressed: () async {
+            if (text.text.length < 5 || text.text.length > 500) {
+              await showOkDialog(
+                context,
+                'Comment too short or long!',
+                Translations.instance!.trans('comment'),
+              );
+              return;
+            }
+            await VioletCommunityAnonymous.postArtistComment(
+              null,
+              '${widget.type.name}:${widget.name}',
+              text.text,
+            );
+            await readComments();
+            if (!context.mounted) return;
+            Navigator.pop(context, true);
+          },
+        );
+        Widget cancelButton = TextButton(
+          style: TextButton.styleFrom(
+            foregroundColor: Settings.majorColor.value,
+          ),
+          child: Text(Translations.instance!.trans('cancel')),
+          onPressed: () {
+            Navigator.pop(context, false);
+          },
+        );
+        await showDialog(
+          useRootNavigator: false,
+          context: context,
+          builder: (BuildContext context) => AlertDialog(
+            contentPadding: const EdgeInsets.fromLTRB(12, 0, 12, 0),
+            title: Text(Translations.instance!.trans('writecomment')),
+            content: TextField(controller: text, autofocus: true),
+            actions: [okButton, cancelButton],
+          ),
+        );
+      },
+      splashColor: Colors.white,
+      child: ListTile(
+        title: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [Text(Translations.instance!.trans('writecomment'))],
+        ),
+      ),
+    );
+  }
+
+  Widget relatedArea() {
+    return ListView.builder(
+      padding: const EdgeInsets.all(0),
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: relatedCharacterOrSeries.length + 1,
+      itemBuilder: (BuildContext ctxt, int index) {
+        if (index == relatedCharacterOrSeries.length) {
+          return more(
+            () => SimilarListPage(
+              similarsAll: relatedCharacterOrSeriesAll,
+              type: widget.type,
+            ),
+          );
+        }
+
+        var e = relatedCharacterOrSeries[index];
+        var qq = qrsCharacterOrSeries[index];
+
+        return ThreeArticlePanel(
+          tappedRoute: () => ArtistInfoPage(type: widget.type, name: e.$1),
+          title:
+              ' ${e.$1} (${HentaiIndex.getArticleCount(widget.type.name, e.$1)})',
+          count:
+              '${Translations.instance!.trans('score')}: ${e.$2.toStringAsFixed(1)} ',
+          articles: qq,
+        );
+      },
+    );
+  }
+
+  Widget relatedSingleArea() {
+    return ListView.builder(
+      padding: const EdgeInsets.all(0),
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: relatedCOSSingle.length + 1,
+      itemBuilder: (BuildContext ctxt, int index) {
+        if (index == relatedCOSSingle.length) {
+          return more(
+            () => SimilarListPage(
+              similarsAll: relatedCOSSingleAll,
+              type: widget.type,
+            ),
+          );
+        }
+        var e = relatedCOSSingle[index];
+        var qq = qrsCOSSingle[index];
+
+        return ThreeArticlePanel(
+          tappedRoute: () => ArtistInfoPage(type: widget.type, name: e.$1),
+          title:
+              ' ${e.$1} (${HentaiIndex.getArticleCount(widget.type.name, e.$1)})',
+          count:
+              '${Translations.instance!.trans('score')}: ${e.$2.toStringAsFixed(1)} ',
+          articles: qq,
+        );
+      },
+    );
+  }
+}
