@@ -18,7 +18,9 @@ import 'package:violet/component/hitomi/hybrid_loader.dart';
 import 'package:violet/component/hitomi/population.dart';
 import 'package:violet/context/modal_bottom_sheet_context.dart';
 import 'package:violet/database/query.dart';
+import 'package:violet/database/user/download.dart';
 import 'package:violet/log/log.dart';
+import 'package:violet/pages/download/download_page.dart';
 import 'package:violet/pages/segment/filter_page_controller.dart';
 import 'package:violet/script/script_manager.dart';
 import 'package:violet/settings/settings.dart';
@@ -458,6 +460,7 @@ class SearchPageController extends GetxController {
 
         final prevLastId = queryResult.isNotEmpty ? queryResult.last.id() : null;
         queryResult.addAll(newUnique);
+        unawaited(autoQueueArticlesForDownload(newUnique));
 
         // Hitomi 단독작 선별 및 hitomiFilterResult에 누적
         final newHitomiOnly = newUnique.where((e) => HybridLoader.isHitomiOnly(e)).toList();
@@ -519,6 +522,26 @@ class SearchPageController extends GetxController {
     } finally {
       isHitomiFilterLoading.value = false;
       _querySem.release();
+    }
+  }
+
+  Future<void> autoQueueArticlesForDownload(List<QueryResult> articles) async {
+    if (!Settings.autoDownloadSearchResults.value || articles.isEmpty) return;
+    try {
+      final downloadDb = await Download.getInstance();
+      final existingItems = await downloadDb.getDownloadItems();
+      final existingIds = existingItems.map((e) => e.url().trim()).toSet();
+      final toAdd = <QueryResult>[];
+      final seen = <String>{};
+      for (final qr in articles) {
+        final idStr = qr.id().toString();
+        if (existingIds.contains(idStr) || !seen.add(idStr)) continue;
+        toAdd.add(qr);
+      }
+      if (toAdd.isEmpty) return;
+      await DownloadPageManager.appendTasksFromQueryResults(toAdd);
+    } catch (e, st) {
+      Logger.error('[SearchPageController-AutoDownload] E: $e\n$st');
     }
   }
 

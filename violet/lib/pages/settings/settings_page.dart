@@ -43,6 +43,7 @@ import 'package:violet/pages/settings/settings_widgets.dart';
 import 'package:violet/pages/splash/splash_page.dart';
 import 'package:violet/platform/misc.dart';
 import 'package:violet/settings/settings.dart';
+import 'package:violet/update/update_manager.dart';
 import 'package:violet/util/helper.dart';
 import 'package:violet/version/sync.dart';
 import 'package:violet/widgets/theme_switchable_state.dart';
@@ -366,6 +367,41 @@ class _SettingsPageState extends ThemeSwitchableState<SettingsPage>
               !Settings.useSecureMode.value,
             );
             await Settings.setSecureMode();
+            setState(() {
+              _shouldReload = true;
+            });
+          },
+        ),
+        InkWell(
+          customBorder: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.only(
+              bottomLeft: Radius.circular(8.0),
+              bottomRight: Radius.circular(8.0),
+            ),
+          ),
+          child: ListTile(
+            leading: Icon(
+              MdiIcons.eyeOffOutline,
+              color: Settings.majorColor.value,
+            ),
+            title: const Text('썸네일 흰색 가림 (프라이버시 모드)'),
+            subtitle: const Text('활성화하거나 최근 앱으로 전환 시 모든 작품 썸네일을 흰색으로 가립니다'),
+            trailing: Switch(
+              value: Settings.hideThumbnailsPrivacyMode.value,
+              onChanged: (newValue) async {
+                await Settings.hideThumbnailsPrivacyMode.setValue(newValue);
+                setState(() {
+                  _shouldReload = true;
+                });
+              },
+              activeTrackColor: Settings.majorColor.value,
+              activeThumbColor: Settings.majorAccentColor.value,
+            ),
+          ),
+          onTap: () async {
+            await Settings.hideThumbnailsPrivacyMode.setValue(
+              !Settings.hideThumbnailsPrivacyMode.value,
+            );
             setState(() {
               _shouldReload = true;
             });
@@ -810,22 +846,74 @@ class _SettingsPageState extends ThemeSwitchableState<SettingsPage>
       _buildItems([
         InkWell(
           customBorder: const RoundedRectangleBorder(
-            borderRadius: BorderRadius.all(Radius.circular(8.0)),
+            borderRadius: BorderRadius.only(
+              topLeft: Radius.circular(8.0),
+              topRight: Radius.circular(8.0),
+            ),
           ),
           child: ListTile(
             leading: Icon(
               MdiIcons.cellphoneArrowDown,
               color: Settings.majorColor.value,
             ),
-            title: Text(Translations.instance!.trans('manualupdate')),
+            title: const Text('업데이트 확인 및 자동 설치'),
+            subtitle: const Text('새 버전이 있으면 앱 내에서 자동으로 내려받고 설치합니다'),
             trailing: const Icon(Icons.keyboard_arrow_right),
+          ),
+          onTap: () async {
+            await UpdateManager.manualUpdateCheck(context);
+          },
+        ),
+        InkWell(
+          child: ListTile(
+            leading: Icon(
+              MdiIcons.bellOutline,
+              color: Settings.majorColor.value,
+            ),
+            title: const Text('자동 업데이트 알림'),
+            subtitle: const Text('앱 시작 시 새 버전 알림을 표시합니다'),
+            trailing: Switch(
+              value: Settings.autoUpdateCheck.value,
+              onChanged: (newValue) async {
+                await Settings.autoUpdateCheck.setValue(newValue);
+                setState(() {
+                  _shouldReload = true;
+                });
+              },
+              activeTrackColor: Settings.majorColor.value,
+              activeThumbColor: Settings.majorAccentColor.value,
+            ),
+          ),
+          onTap: () async {
+            await Settings.autoUpdateCheck.setValue(
+              !Settings.autoUpdateCheck.value,
+            );
+            setState(() {
+              _shouldReload = true;
+            });
+          },
+        ),
+        InkWell(
+          customBorder: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.only(
+              bottomLeft: Radius.circular(8.0),
+              bottomRight: Radius.circular(8.0),
+            ),
+          ),
+          child: ListTile(
+            leading: Icon(
+              MdiIcons.github,
+              color: Settings.majorColor.value,
+            ),
+            title: const Text('GitHub'),
+            trailing: const Icon(Icons.open_in_new),
           ),
           onTap: () async {
             final url = Uri.parse(
               'https://github.com/hanyuec8/violet-lite/releases/latest',
             );
             if (await canLaunchUrl(url)) {
-              await launchUrl(url);
+              await launchUrl(url, mode: LaunchMode.externalApplication);
             }
           },
         ),

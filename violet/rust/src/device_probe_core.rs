@@ -538,6 +538,185 @@ fn probe_vulkan_from_lib(lib_name: &str) -> Option<VulkanProbeResult> {
     })
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct NnapiDeviceInfo {
+    pub name: String,
+    pub device_type: i32,
+    pub feature_level: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct NnapiProbeResult {
+    pub devices: Vec<NnapiDeviceInfo>,
+    pub has_accelerator: bool,
+    pub is_exynos_npu: bool,
+    pub accelerator_name: String,
+    pub max_feature_level: i64,
+}
+
+static ORT_NNAPI_PROBE_CACHE: OnceLock<NnapiProbeResult> = OnceLock::new();
+
+pub(crate) fn probe_ort_nnapi_cached() -> &'static NnapiProbeResult {
+    ORT_NNAPI_PROBE_CACHE.get_or_init(|| {
+        let sys = read_system_identity();
+        probe_nnapi_capabilities(&sys.soc_manufacturer, &sys.soc_model, &sys.hardware_platform)
+    })
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn classify_exynos_nnapi_devices(
+    soc_manufacturer: &str,
+    soc_model: &str,
+    platform: &str,
+    devices: &[NnapiDeviceInfo],
+) -> (bool, String) {
+    let combined = format!("{soc_manufacturer} {soc_model} {platform}").to_ascii_lowercase();
+    let is_samsung_soc = soc_manufacturer.eq_ignore_ascii_case("Samsung")
+        || combined.contains("exynos")
+        || combined.contains("s5e")
+        || combined.contains("erd");
+    if !is_samsung_soc {
+        return (false, String::new());
+    }
+
+    const ANEURALNETWORKS_DEVICE_ACCELERATOR: i32 = 4;
+    let mut best_priority = 0u8;
+    let mut best_name = String::new();
+
+    for dev in devices {
+        if dev.device_type != ANEURALNETWORKS_DEVICE_ACCELERATOR {
+            continue;
+        }
+        let lower = dev.name.trim().to_ascii_lowercase();
+        if lower.is_empty() || lower == "nnapi-reference" {
+            continue;
+        }
+        if dev.feature_level > 0 && dev.feature_level < 29 {
+            continue;
+        }
+        let priority = if lower.contains("samsung")
+            || lower.contains("eden")
+            || lower.contains("enn")
+            || lower.contains("exynos")
+        {
+            3
+        } else if lower.contains("npu") {
+            2
+        } else {
+            1
+        };
+        if priority > best_priority {
+            best_priority = priority;
+            best_name = dev.name.clone();
+        }
+    }
+
+    (!best_name.is_empty(), best_name)
+}
+
+fn probe_nnapi_capabilities(
+    soc_manufacturer: &str,
+    soc_model: &str,
+    platform: &str,
+) -> NnapiProbeResult {
+    #[cfg(target_os = "android")]
+    {
+        let devices = enumerate_nnapi_devices_android();
+        let has_accelerator = devices.iter().any(|d| d.device_type == 4);
+        let max_feature_level = devices.iter().map(|d| d.feature_level).max().unwrap_or(0);
+        let (is_exynos_npu, accelerator_name) =
+            classify_exynos_nnapi_devices(soc_manufacturer, soc_model, platform, &devices);
+        return NnapiProbeResult {
+            devices,
+            has_accelerator,
+            is_exynos_npu,
+            accelerator_name,
+            max_feature_level,
+        };
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (soc_manufacturer, soc_model, platform);
+        NnapiProbeResult::default()
+    }
+}
+
+#[cfg(target_os = "android")]
+fn enumerate_nnapi_devices_android() -> Vec<NnapiDeviceInfo> {
+    type GetDeviceCountFn = unsafe extern "C" fn(*mut u32) -> i32;
+    type GetDeviceFn = unsafe extern "C" fn(u32, *mut *mut c_void) -> i32;
+    type GetNameFn = unsafe extern "C" fn(*const c_void, *mut *const c_char) -> i32;
+    type GetTypeFn = unsafe extern "C" fn(*const c_void, *mut i32) -> i32;
+    type GetFeatureLevelFn = unsafe extern "C" fn(*const c_void, *mut i64) -> i32;
+
+    let Ok(lib) = (unsafe { libloading::Library::new("libneuralnetworks.so") }) else {
+        return Vec::new();
+    };
+    // Keep libneuralnetworks.so loaded for the process lifetime: ANeuralNetworks_getDeviceCount
+    // starts an HwBinder thread inside the NNAPI runtime, so calling dlclose on return unmaps
+    // executable pages out from under that thread and crashes with SIGSEGV (SEGV_ACCERR/MAPERR).
+    let lib: &'static libloading::Library = Box::leak(Box::new(lib));
+
+    let Ok(get_count) =
+        (unsafe { lib.get::<GetDeviceCountFn>(b"ANeuralNetworks_getDeviceCount\0") })
+    else {
+        return Vec::new();
+    };
+    let Ok(get_device) = (unsafe { lib.get::<GetDeviceFn>(b"ANeuralNetworks_getDevice\0") })
+    else {
+        return Vec::new();
+    };
+    let Ok(get_name) = (unsafe { lib.get::<GetNameFn>(b"ANeuralNetworksDevice_getName\0") }) else {
+        return Vec::new();
+    };
+    let Ok(get_type) = (unsafe { lib.get::<GetTypeFn>(b"ANeuralNetworksDevice_getType\0") }) else {
+        return Vec::new();
+    };
+    let get_feature_level = unsafe {
+        lib.get::<GetFeatureLevelFn>(b"ANeuralNetworksDevice_getFeatureLevel\0")
+            .ok()
+    };
+
+    let mut count = 0u32;
+    if unsafe { get_count(&mut count) } != 0 || count == 0 {
+        return Vec::new();
+    }
+
+    let capped = (count as usize).min(32);
+    let mut out = Vec::with_capacity(capped);
+    for idx in 0..capped {
+        let mut dev: *mut c_void = std::ptr::null_mut();
+        if unsafe { get_device(idx as u32, &mut dev) } != 0 || dev.is_null() {
+            continue;
+        }
+        let mut name_ptr: *const c_char = std::ptr::null();
+        let name = if unsafe { get_name(dev, &mut name_ptr) } == 0 && !name_ptr.is_null() {
+            unsafe { CStr::from_ptr(name_ptr) }
+                .to_string_lossy()
+                .trim()
+                .to_string()
+        } else {
+            String::new()
+        };
+        let mut dev_type = 0i32;
+        if unsafe { get_type(dev, &mut dev_type) } != 0 {
+            dev_type = 0;
+        }
+        let mut feat_level = 0i64;
+        if let Some(ref f) = get_feature_level {
+            if unsafe { f(dev, &mut feat_level) } != 0 {
+                feat_level = 0;
+            }
+        }
+        out.push(NnapiDeviceInfo {
+            name,
+            device_type: dev_type,
+            feature_level: feat_level,
+        });
+    }
+    out
+}
+
 pub(crate) fn recommend_tier_and_backends(
     soc_model: &str,
     total_ram_mb: u64,
@@ -643,5 +822,72 @@ mod tests {
         assert!(!info.recommended_tier.is_empty());
         assert!(!info.available_backends.is_empty());
         assert!(info.available_backends.contains(&"cpu".to_string()));
+    }
+
+    #[test]
+    fn test_classify_exynos_nnapi_devices() {
+        let devices = vec![
+            NnapiDeviceInfo {
+                name: "nnapi-reference".to_string(),
+                device_type: 2,
+                feature_level: 34,
+            },
+            NnapiDeviceInfo {
+                name: "arm-mali-gpu".to_string(),
+                device_type: 3,
+                feature_level: 34,
+            },
+            NnapiDeviceInfo {
+                name: "samsung-npu".to_string(),
+                device_type: 4,
+                feature_level: 34,
+            },
+        ];
+
+        assert_eq!(
+            classify_exynos_nnapi_devices("Samsung", "Exynos 2400", "s5e9945", &devices),
+            (true, "samsung-npu".to_string())
+        );
+        // S21 Exynos 2100 (universal2100_r) 및 최신 Exynos 2500 (s5e9955) 모두 인식
+        assert_eq!(
+            classify_exynos_nnapi_devices("Samsung", "Exynos 2100", "universal2100_r", &devices),
+            (true, "samsung-npu".to_string())
+        );
+        assert_eq!(
+            classify_exynos_nnapi_devices("Samsung", "Exynos 2500", "s5e9955", &devices),
+            (true, "samsung-npu".to_string())
+        );
+        // Snapdragon이나 비-삼성 SoC에서는 NNAPI Exynos 라우팅을 활성화하지 않음
+        assert_eq!(
+            classify_exynos_nnapi_devices("Qualcomm", "SM8750", "sun", &devices),
+            (false, String::new())
+        );
+
+        let no_accel = vec![
+            NnapiDeviceInfo {
+                name: "nnapi-reference".to_string(),
+                device_type: 2,
+                feature_level: 34,
+            },
+            NnapiDeviceInfo {
+                name: "samsung-gpu".to_string(),
+                device_type: 3,
+                feature_level: 34,
+            },
+        ];
+        assert_eq!(
+            classify_exynos_nnapi_devices("Samsung", "s5e8835", "s5e8835", &no_accel),
+            (false, String::new())
+        );
+
+        let old_level = vec![NnapiDeviceInfo {
+            name: "samsung-npu".to_string(),
+            device_type: 4,
+            feature_level: 28,
+        }];
+        assert_eq!(
+            classify_exynos_nnapi_devices("Samsung", "Exynos 9820", "exynos9820", &old_level),
+            (false, String::new())
+        );
     }
 }

@@ -58,6 +58,29 @@ class _DownloadItemWidgetState extends State<DownloadItemWidget>
       widget.item.state() == 2 ||
       widget.item.state() == 3;
 
+  static const int _maxConcurrentDownloads = 2;
+  static int _activeDownloads = 0;
+  static final List<Completer<void>> _downloadWaitQueue = <Completer<void>>[];
+
+  static Future<void> _acquireDownloadSlot() async {
+    if (_activeDownloads < _maxConcurrentDownloads) {
+      _activeDownloads++;
+      return;
+    }
+    final completer = Completer<void>();
+    _downloadWaitQueue.add(completer);
+    await completer.future;
+  }
+
+  static void _releaseDownloadSlot() {
+    if (_downloadWaitQueue.isNotEmpty) {
+      final next = _downloadWaitQueue.removeAt(0);
+      next.complete();
+    } else if (_activeDownloads > 0) {
+      _activeDownloads--;
+    }
+  }
+
   late DownloadRoutine _routine;
   int _extractCurrent = 0;
   int _extractTotal = 0;
@@ -67,6 +90,8 @@ class _DownloadItemWidgetState extends State<DownloadItemWidget>
   double _downloadedBytes = 0;
   bool _isRunning = false;
   bool _stopRequested = false;
+  Timer? _uiThrottleTimer;
+  DateTime _lastUiUpdate = DateTime.fromMillisecondsSinceEpoch(0);
   StreamSubscription<(int, DownloadBatchAction)>? _batchSub;
   final Set<String> _failedLocalFiles = <String>{};
   bool _thumbRefreshAttempted = false;
@@ -108,6 +133,7 @@ class _DownloadItemWidgetState extends State<DownloadItemWidget>
 
   @override
   void dispose() {
+    _uiThrottleTimer?.cancel();
     _batchSub?.cancel();
     super.dispose();
   }
@@ -131,9 +157,32 @@ class _DownloadItemWidgetState extends State<DownloadItemWidget>
     });
   }
 
-  void _safeSetState() {
+  void _safeSetState({bool immediate = true}) {
     if (!mounted) return;
-    setState(() {});
+    if (immediate) {
+      _uiThrottleTimer?.cancel();
+      _uiThrottleTimer = null;
+      _lastUiUpdate = DateTime.now();
+      setState(() {});
+      return;
+    }
+    final elapsed = DateTime.now().difference(_lastUiUpdate);
+    if (elapsed.inMilliseconds >= 150) {
+      _uiThrottleTimer?.cancel();
+      _uiThrottleTimer = null;
+      _lastUiUpdate = DateTime.now();
+      setState(() {});
+    } else {
+      _uiThrottleTimer ??= Timer(
+        Duration(milliseconds: 150 - elapsed.inMilliseconds),
+        () {
+          _uiThrottleTimer = null;
+          if (!mounted) return;
+          _lastUiUpdate = DateTime.now();
+          setState(() {});
+        },
+      );
+    }
   }
 
   Future<void> _startDownload({required bool skipExisting}) async {
@@ -148,13 +197,21 @@ class _DownloadItemWidgetState extends State<DownloadItemWidget>
     _downloadErrors = 0;
     _downloadedBytes = 0;
 
+    await _acquireDownloadSlot();
+    if (!mounted || _stopRequested || widget.item.state() == 0) {
+      _releaseDownloadSlot();
+      _isRunning = false;
+      widget.item.download = false;
+      return;
+    }
+
     try {
       await _routine.selectExtractor();
       await _routine.createTasks(
         progressCallback: (cur, total) async {
           _extractCurrent = cur;
           _extractTotal = total;
-          _safeSetState();
+          _safeSetState(immediate: false);
         },
       );
 
@@ -193,16 +250,16 @@ class _DownloadItemWidgetState extends State<DownloadItemWidget>
         skipExistingValidFiles: skipExisting,
         completeCallback: () {
           _downloadDone++;
-          _safeSetState();
+          _safeSetState(immediate: false);
           checkDone();
         },
         downloadCallback: (bytes) {
           _downloadedBytes += bytes;
-          _safeSetState();
+          _safeSetState(immediate: false);
         },
         errorCallback: (err) {
           _downloadErrors++;
-          _safeSetState();
+          _safeSetState(immediate: false);
           checkDone();
         },
       );
@@ -268,6 +325,7 @@ class _DownloadItemWidgetState extends State<DownloadItemWidget>
       _routine.result['ErrorMsg'] = e.toString();
       await _routine.setToStop();
     } finally {
+      _releaseDownloadSlot();
       _isRunning = false;
       widget.item.download = false;
       _safeSetState();

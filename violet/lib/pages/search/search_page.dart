@@ -128,6 +128,7 @@ class _SearchPageState extends ThemeSwitchableState<SearchPage>
       }
       c.updateLocalDbCursor(hybridList, effectiveSort);
       c.queryResult = hybridList;
+      unawaited(c.autoQueueArticlesForDownload(hybridList));
       if (c.filterController.isPopulationSort) {
         await Population.ensureLoaded();
         Population.sortByPopulation(c.queryResult);

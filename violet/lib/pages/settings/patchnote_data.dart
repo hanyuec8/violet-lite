@@ -21,6 +21,20 @@ class PatchModel {
 
 final patches = [
   PatchModel(
+    dateTime: DateTime(2026, 12, 30),
+    version: '2.2.18 Patch',
+    contents: [
+      'Performance & Stability: improved on-device translation latency (NPU: -18%, CPU: -15%)',
+      'Download: added search auto-download, popularity sort, partial-match batch add, and queue UI optimization',
+      'UI & UX: added instant privacy mode thumbnail masking and in-app auto-update settings',
+    ],
+    contentsKorean: [
+      '성능 및 안정성: 온디바이스 번역 성능 개선으로 체감대기시간 감소(NPU: -18%, CPU: -15%)',
+      '다운로드: 검색 결과 자동 다운로드·인기순 정렬·부분 검증 일괄 추가 및 대기열 UI 최적화',
+      'UI 및 UX: 프라이버시 모드(썸네일 즉시 가림)·설정 내 자동 업데이트 추가',
+    ],
+  ),
+  PatchModel(
     dateTime: DateTime(2026, 12, 17),
     version: '2.2.17 Patch',
     contents: [

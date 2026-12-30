@@ -7,8 +7,9 @@ import '../frb_generated.dart';
 import 'manga_vision.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `build_fast_session`, `decode_en_ko_tokens`, `decode_ja_ko_tokens`, `decode_manga_ocr_tokens`, `detector_mutex`, `en_ko_mutex`, `encode_en_spm`, `encode_ja_wp`, `encode_ket5_unigram`, `encode_unigram_with_norm`, `ensure_ort_initialized`, `ja_ko_mutex`, `ja_script_group`, `load_en_ko_state`, `load_ja_ko_state`, `load_ket5_tokenizer_json`, `load_manga_ocr_state`, `manga_ocr_mutex`, `mt5_jako_mutex`, `normalize_ket5_text`, `run_single_manga_ocr`, `select_next_token_slice`, `translate_en_ko_single`, `translate_ja_ko_single`, `write_kv_slice_in_place`
+// These functions are ignored because they are not marked as `pub`: `decode_en_ko_tokens`, `decode_ja_ko_tokens`, `decode_manga_ocr_tokens`, `detector_mutex`, `en_ko_mutex`, `encode_en_spm`, `encode_ja_wp`, `encode_ket5_unigram`, `encode_unigram_with_norm`, `extract_detector_outputs`, `extract_encoder_hidden`, `ja_ko_mutex`, `ja_script_group`, `load_en_ko_state`, `load_ja_ko_state`, `load_ket5_tokenizer_json`, `load_manga_ocr_state`, `manga_ocr_mutex`, `mt5_jako_mutex`, `normalize_ket5_text`, `run_single_manga_ocr`, `select_next_token_slice`, `translate_en_ko_single`, `translate_ja_ko_single`, `write_kv_slice_in_place`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `ComicDetectorState`, `EnKoBackend`, `EnKoNmtState`, `JaKoNmtState`, `MangaOcrState`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`, `fmt`
 
 /// 페이지 내 모든 일본어 말풍선 224x224 크롭을 단 1회의 Rust FFI 호출로 Zero-Copy 일괄 OCR (Rust 워커 스레드)
 Future<List<String>> runMangaOcrMobileBatch({
@@ -70,6 +71,80 @@ Future<List<String>> runJaKoNmtBatch({
   maxNewTokens: maxNewTokens,
 );
 
+/// 현재 ORT EP 라우팅·Exynos NNAPI 프로빙·모델별 실제 활성 백엔드 진단 리포트 조회
+OrtBackendReport getOrtBackendReportSync() =>
+    RustLib.instance.api.crateApiOrtRunnerGetOrtBackendReportSync();
+
 /// 모델 삭제 시 Rust 측 캐시된 ONNX 세션을 모두 해제
 void unloadRustOrtModelsSync() =>
     RustLib.instance.api.crateApiOrtRunnerUnloadRustOrtModelsSync();
+
+class OrtBackendReport {
+  final bool isExynosNpu;
+  final String nnapiAccelerator;
+  final List<String> nnapiDevices;
+  final int xnnpackThreads;
+  final List<OrtModelBackendStatus> models;
+
+  const OrtBackendReport({
+    required this.isExynosNpu,
+    required this.nnapiAccelerator,
+    required this.nnapiDevices,
+    required this.xnnpackThreads,
+    required this.models,
+  });
+
+  @override
+  int get hashCode =>
+      isExynosNpu.hashCode ^
+      nnapiAccelerator.hashCode ^
+      nnapiDevices.hashCode ^
+      xnnpackThreads.hashCode ^
+      models.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OrtBackendReport &&
+          runtimeType == other.runtimeType &&
+          isExynosNpu == other.isExynosNpu &&
+          nnapiAccelerator == other.nnapiAccelerator &&
+          nnapiDevices == other.nnapiDevices &&
+          xnnpackThreads == other.xnnpackThreads &&
+          models == other.models;
+}
+
+class OrtModelBackendStatus {
+  final String modelTag;
+  final String profile;
+  final String activeBackend;
+  final String fallbackReason;
+  final bool nnapiBlacklisted;
+
+  const OrtModelBackendStatus({
+    required this.modelTag,
+    required this.profile,
+    required this.activeBackend,
+    required this.fallbackReason,
+    required this.nnapiBlacklisted,
+  });
+
+  @override
+  int get hashCode =>
+      modelTag.hashCode ^
+      profile.hashCode ^
+      activeBackend.hashCode ^
+      fallbackReason.hashCode ^
+      nnapiBlacklisted.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OrtModelBackendStatus &&
+          runtimeType == other.runtimeType &&
+          modelTag == other.modelTag &&
+          profile == other.profile &&
+          activeBackend == other.activeBackend &&
+          fallbackReason == other.fallbackReason &&
+          nnapiBlacklisted == other.nnapiBlacklisted;
+}

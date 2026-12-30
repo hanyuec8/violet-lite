@@ -71,6 +71,12 @@ class DownloadAlignType extends StatelessWidget {
                       '번호 오름차순 (낮은 번호→높은 번호)',
                       5,
                     ),
+                    _typeItem(
+                      context,
+                      MdiIcons.fire,
+                      '인기순',
+                      6,
+                    ),
                   ],
                 ),
               ),

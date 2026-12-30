@@ -41,6 +41,8 @@ class UpdateManager {
   }
 
   static Future<void> updateCheck(BuildContext context) async {
+    if (!Settings.autoUpdateCheck.value) return;
+
     final connectivityResult = await (Connectivity().checkConnectivity());
     if (connectivityResult.contains(ConnectivityResult.none)) return;
 
@@ -49,6 +51,27 @@ class UpdateManager {
     if (UpdateSyncManager.updateRequire && context.mounted) {
       await showUpdateDialog(context);
     }
+  }
+
+  static Future<void> manualUpdateCheck(BuildContext context) async {
+    final connectivityResult = await (Connectivity().checkConnectivity());
+    if (connectivityResult.contains(ConnectivityResult.none)) {
+      showToast(level: ToastLevel.warning, message: '네트워크 연결을 확인해주세요.');
+      return;
+    }
+
+    await UpdateSyncManager.checkUpdateSync();
+
+    if (!context.mounted) return;
+    if (!UpdateSyncManager.updateRequire) {
+      showToast(
+        level: ToastLevel.check,
+        message: '현재 최신 버전(${UpdateSyncManager.currentVersion})입니다.',
+      );
+      return;
+    }
+
+    await downloadAndInstallApk(context);
   }
 
   static Future<void> checkTranslationModelUpdate(BuildContext context) async {
@@ -101,6 +124,14 @@ class UpdateManager {
       },
     );
 
+    if (result == false) {
+      await Settings.autoUpdateCheck.setValue(false);
+      showToast(
+        level: ToastLevel.warning,
+        message: '자동 업데이트 알림이 꺼졌습니다. 설정에서 다시 켤 수 있습니다.',
+      );
+      return;
+    }
     if (result != true || !context.mounted) return;
 
     // 업데이트 다운로드 및 설치 진행 (실시간 프로그레스 바 다이얼로그)

@@ -11,46 +11,12 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
-use ort::session::builder::GraphOptimizationLevel;
 use ort::session::{Session, SessionInputValue};
 use ort::value::{DynValue, Tensor, TensorRef};
 
 use crate::api::manga_vision::{CleanedLineCrop, TextBoxInput};
 use crate::api::ml_ops::{decode_ppocr_ctc_slice, prepare_ppocr_line_tensor_sync};
-
-static ADV_ORT_INIT: OnceLock<Result<(), String>> = OnceLock::new();
-
-fn ensure_ort_initialized() -> Result<(), String> {
-    ADV_ORT_INIT
-        .get_or_init(|| {
-            let lib_name = if cfg!(target_os = "android") {
-                "libonnxruntime.so"
-            } else if cfg!(target_os = "windows") {
-                "onnxruntime.dll"
-            } else if cfg!(target_os = "macos") {
-                "libonnxruntime.dylib"
-            } else {
-                "libonnxruntime.so"
-            };
-            ort::init_from(lib_name)
-                .commit()
-                .map(|_| ())
-                .map_err(|e| format!("ORT 동적 로드 실패 ({lib_name}): {e}"))
-        })
-        .clone()
-}
-
-fn build_session(path: &str) -> Result<Session, String> {
-    ensure_ort_initialized()?;
-    Session::builder()
-        .map_err(|e| format!("ORT SessionBuilder 실패: {e}"))?
-        .with_optimization_level(GraphOptimizationLevel::Level3)
-        .map_err(|e| format!("ORT 최적화 레벨 실패: {e}"))?
-        .with_intra_threads(4)
-        .map_err(|e| format!("ORT 스레드 설정 실패: {e}"))?
-        .commit_from_file(path)
-        .map_err(|e| format!("ONNX 모델 로드 실패 ({path}): {e}"))
-}
+use crate::ort_session::{SessionProfile, build_session_with_profile};
 
 fn select_next_token(
     logits: &[f32],
@@ -169,7 +135,12 @@ fn load_nar_state(model_dir: &str) -> Result<MangaOcrNarState, String> {
     } else {
         u8u8
     };
-    let session = build_session(model_path.to_str().unwrap_or_default())?;
+    let session = build_session_with_profile(
+        "manga_ocr_nar",
+        model_path.to_str().unwrap_or_default(),
+        SessionProfile::StandardCpu,
+    )?
+    .session;
 
     Ok(MangaOcrNarState {
         dir: model_dir.to_string(),
@@ -434,17 +405,25 @@ fn load_nllb_state(model_dir: &str) -> Result<NllbRustState, String> {
     let unk_id = *tok_to_id.get("<unk>").unwrap_or(&3);
     let kor_id = *tok_to_id.get("kor_Hang").unwrap_or(&256098);
 
-    let encoder = build_session(
+    let encoder = build_session_with_profile(
+        "nllb_encoder",
         dir.join("encoder_model_quantized.onnx")
             .to_str()
             .unwrap_or_default(),
-    )?;
+        SessionProfile::StandardCpu,
+    )?
+    .session;
     let dec_path = if dir.join("decoder_model_merged_quantized.onnx").exists() {
         dir.join("decoder_model_merged_quantized.onnx")
     } else {
         dir.join("decoder_model_quantized.onnx")
     };
-    let decoder = build_session(dec_path.to_str().unwrap_or_default())?;
+    let decoder = build_session_with_profile(
+        "nllb_decoder",
+        dec_path.to_str().unwrap_or_default(),
+        SessionProfile::StandardCpu,
+    )?
+    .session;
     let dec_past_names: Vec<String> = decoder
         .inputs
         .iter()
@@ -865,7 +844,12 @@ fn load_hymt_state(model_dir: &str) -> Result<HyMtState, String> {
     }
 
     let model_path = dir.join("model_q4.onnx");
-    let session = build_session(model_path.to_str().unwrap_or_default())?;
+    let session = build_session_with_profile(
+        "hymt_onnx",
+        model_path.to_str().unwrap_or_default(),
+        SessionProfile::StandardCpu,
+    )?
+    .session;
     let past_names: Vec<String> = session
         .inputs
         .iter()
@@ -1337,7 +1321,12 @@ fn load_qwen_jako_state(model_dir: &str) -> Result<QwenJaKoState, String> {
         .ok_or_else(|| "Qwen3 </think> 토큰 누락".to_string())?;
 
     let model_path = dir.join("model_q4.onnx");
-    let session = build_session(model_path.to_str().unwrap_or_default())?;
+    let session = build_session_with_profile(
+        "qwen3_onnx",
+        model_path.to_str().unwrap_or_default(),
+        SessionProfile::StandardCpu,
+    )?
+    .session;
     let past_names: Vec<String> = session
         .inputs
         .iter()
@@ -1785,8 +1774,18 @@ fn load_fumeto_state(model_dir: &str) -> Result<FumetoState, String> {
         dir.join("decoder.onnx")
     };
 
-    let encoder = build_session(enc_path.to_str().unwrap_or_default())?;
-    let decoder = build_session(dec_path.to_str().unwrap_or_default())?;
+    let encoder = build_session_with_profile(
+        "fumeto_encoder",
+        enc_path.to_str().unwrap_or_default(),
+        SessionProfile::StandardCpu,
+    )?
+    .session;
+    let decoder = build_session_with_profile(
+        "fumeto_decoder",
+        dec_path.to_str().unwrap_or_default(),
+        SessionProfile::StandardCpu,
+    )?
+    .session;
 
     let enc_out_names: Vec<String> = encoder.outputs.iter().map(|o| o.name.clone()).collect();
     let dec_out_names: Vec<String> = decoder.outputs.iter().map(|o| o.name.clone()).collect();
@@ -2415,7 +2414,12 @@ pub fn run_ppocr_v5_batch(
             .lines()
             .map(|l| l.trim_end_matches('\r').to_string())
             .collect();
-        let session = build_session(&model_path)?;
+        let session = build_session_with_profile(
+            "ppocr_v5",
+            &model_path,
+            SessionProfile::StandardCpu,
+        )?
+        .session;
         let input_name = session
             .inputs
             .first()

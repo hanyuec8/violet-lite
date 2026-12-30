@@ -471,6 +471,16 @@ class Settings {
     true,
   );
   static final searchExpunged = SettingItem<bool>('searchExpunged', true);
+  static final autoUpdateCheck = SettingItem<bool>('autoUpdateCheck', true);
+  static final hideThumbnailsPrivacyMode = SettingItem<bool>(
+    'hideThumbnailsPrivacyMode',
+    false,
+  );
+  static final autoDownloadSearchResults = SettingItem<bool>(
+    'autoDownloadSearchResults',
+    false,
+  );
+  static final ValueNotifier<bool> appInBackground = ValueNotifier<bool>(false);
   static final groupByFirstPage = SettingItem<bool>('groupByFirstPage', true);
   static final searchCategory = SettingItem<int>('searchCategory', 993);
   static final lastExpungedSyncTime = SettingItem<String>('lastExpungedSyncTime', '');
@@ -865,14 +875,18 @@ class SettingItem<T> {
   final String key;
   final T defaultValue;
   T? _value;
+  ValueNotifier<T>? _notifier;
 
   SettingItem(this.key, this.defaultValue) {
     load();
   }
 
   T get value => _value ?? defaultValue;
+  ValueNotifier<T> get notifier => _notifier ??= ValueNotifier<T>(value);
+
   Future<void> setValue(T v) async {
     _value = v;
+    _notifier?.value = v;
     if (!Platform.environment.containsKey('FLUTTER_TEST')) {
       await saveToPrefs(key, v);
     }
