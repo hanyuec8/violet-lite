@@ -189,6 +189,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String?> dco_decode_list_opt_String(dynamic raw);
 
   @protected
+  List<OrtModelBackendStatus> dco_decode_list_ort_model_backend_status(
+    dynamic raw,
+  );
+
+  @protected
   List<double> dco_decode_list_prim_f_32_loose(dynamic raw);
 
   @protected
@@ -307,6 +312,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  OrtBackendReport dco_decode_ort_backend_report(dynamic raw);
+
+  @protected
+  OrtModelBackendStatus dco_decode_ort_model_backend_status(dynamic raw);
 
   @protected
   PpOcrTensorResult dco_decode_pp_ocr_tensor_result(dynamic raw);
@@ -554,6 +565,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String?> sse_decode_list_opt_String(SseDeserializer deserializer);
 
   @protected
+  List<OrtModelBackendStatus> sse_decode_list_ort_model_backend_status(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<double> sse_decode_list_prim_f_32_loose(SseDeserializer deserializer);
 
   @protected
@@ -700,6 +716,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  OrtBackendReport sse_decode_ort_backend_report(SseDeserializer deserializer);
+
+  @protected
+  OrtModelBackendStatus sse_decode_ort_model_backend_status(
+    SseDeserializer deserializer,
+  );
 
   @protected
   PpOcrTensorResult sse_decode_pp_ocr_tensor_result(
@@ -1005,6 +1029,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_opt_String(List<String?> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_ort_model_backend_status(
+    List<OrtModelBackendStatus> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_f_32_loose(
     List<double> self,
     SseSerializer serializer,
@@ -1202,6 +1232,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_list_prim_u_8_strict(
     Uint8List? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ort_backend_report(
+    OrtBackendReport self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ort_model_backend_status(
+    OrtModelBackendStatus self,
     SseSerializer serializer,
   );
 

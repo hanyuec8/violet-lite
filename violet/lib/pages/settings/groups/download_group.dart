@@ -9,6 +9,7 @@ import 'package:material_design_icons_flutter/material_design_icons_flutter.dart
 import 'package:violet/downloader/isolate_downloader.dart';
 import 'package:violet/locale/locale.dart';
 import 'package:violet/pages/common/toast.dart';
+import 'package:violet/pages/search/search_page_controller.dart';
 import 'package:violet/pages/settings/settings_widgets.dart';
 import 'package:violet/settings/settings.dart';
 
@@ -210,6 +211,46 @@ List<Widget> buildDownloadGroup(
             }
           },
         ),
+      ),
+      InkWell(
+        customBorder: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.only(
+            bottomLeft: Radius.circular(8.0),
+            bottomRight: Radius.circular(8.0),
+          ),
+        ),
+        child: ListTile(
+          leading: Icon(
+            MdiIcons.downloadMultiple,
+            color: Settings.majorColor.value,
+          ),
+          title: const Text('검색 결과 자동 다운로드'),
+          subtitle: const Text('스크롤로 새 배치가 로드될 때마다 중복을 제외하고 다운로드 목록에 추가합니다'),
+          trailing: Switch(
+            value: Settings.autoDownloadSearchResults.value,
+            onChanged: (newValue) async {
+              await Settings.autoDownloadSearchResults.setValue(newValue);
+              reload();
+              if (newValue && SearchPageController.current != null) {
+                await SearchPageController.current!.autoQueueArticlesForDownload(
+                  SearchPageController.current!.queryResult,
+                );
+              }
+            },
+            activeTrackColor: Settings.majorColor.value,
+            activeThumbColor: Settings.majorAccentColor.value,
+          ),
+        ),
+        onTap: () async {
+          final nextValue = !Settings.autoDownloadSearchResults.value;
+          await Settings.autoDownloadSearchResults.setValue(nextValue);
+          reload();
+          if (nextValue && SearchPageController.current != null) {
+            await SearchPageController.current!.autoQueueArticlesForDownload(
+              SearchPageController.current!.queryResult,
+            );
+          }
+        },
       ),
     ]),
   ];

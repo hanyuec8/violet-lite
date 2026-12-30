@@ -94,6 +94,7 @@ class AfterLoadingPageState extends State<AfterLoadingPage>
     super.didChangeAppLifecycleState(state);
     switch (state) {
       case AppLifecycleState.resumed:
+        Settings.appInBackground.value = false;
         if (Settings.useLockScreen.value &&
             Settings.useSecureMode.value &&
             !_alreadyLocked) {
@@ -111,6 +112,8 @@ class AfterLoadingPageState extends State<AfterLoadingPage>
         break;
       case AppLifecycleState.paused:
       case AppLifecycleState.inactive:
+      case AppLifecycleState.hidden:
+        Settings.appInBackground.value = true;
         ActLogger.log(ActLogEvent(type: ActLogType.appSuspense));
         break;
       case AppLifecycleState.detached:

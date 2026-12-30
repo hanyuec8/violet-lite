@@ -37,7 +37,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.11.1";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 60787516;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -448556465;
 
 // Section: executor
 
@@ -872,6 +872,36 @@ fn wire__crate__api__llama_runner__get_llama_runner_status_sync_impl(
                 let output_ok = Result::<_, ()>::Ok(
                     crate::api::llama_runner::get_llama_runner_status_sync(api_state_dir),
                 )?;
+                Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__ort_runner__get_ort_backend_report_sync_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "get_ort_backend_report_sync",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok =
+                    Result::<_, ()>::Ok(crate::api::ort_runner::get_ort_backend_report_sync())?;
                 Ok(output_ok)
             })())
         },
@@ -4324,6 +4354,20 @@ impl SseDecode for Vec<Option<String>> {
     }
 }
 
+impl SseDecode for Vec<crate::api::ort_runner::OrtModelBackendStatus> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = vec![];
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::ort_runner::OrtModelBackendStatus>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<f32> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4785,6 +4829,43 @@ impl SseDecode for Option<Vec<u8>> {
     }
 }
 
+impl SseDecode for crate::api::ort_runner::OrtBackendReport {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_isExynosNpu = <bool>::sse_decode(deserializer);
+        let mut var_nnapiAccelerator = <String>::sse_decode(deserializer);
+        let mut var_nnapiDevices = <Vec<String>>::sse_decode(deserializer);
+        let mut var_xnnpackThreads = <u32>::sse_decode(deserializer);
+        let mut var_models =
+            <Vec<crate::api::ort_runner::OrtModelBackendStatus>>::sse_decode(deserializer);
+        return crate::api::ort_runner::OrtBackendReport {
+            is_exynos_npu: var_isExynosNpu,
+            nnapi_accelerator: var_nnapiAccelerator,
+            nnapi_devices: var_nnapiDevices,
+            xnnpack_threads: var_xnnpackThreads,
+            models: var_models,
+        };
+    }
+}
+
+impl SseDecode for crate::api::ort_runner::OrtModelBackendStatus {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_modelTag = <String>::sse_decode(deserializer);
+        let mut var_profile = <String>::sse_decode(deserializer);
+        let mut var_activeBackend = <String>::sse_decode(deserializer);
+        let mut var_fallbackReason = <String>::sse_decode(deserializer);
+        let mut var_nnapiBlacklisted = <bool>::sse_decode(deserializer);
+        return crate::api::ort_runner::OrtModelBackendStatus {
+            model_tag: var_modelTag,
+            profile: var_profile,
+            active_backend: var_activeBackend,
+            fallback_reason: var_fallbackReason,
+            nnapi_blacklisted: var_nnapiBlacklisted,
+        };
+    }
+}
+
 impl SseDecode for crate::api::ml_ops::PpOcrTensorResult {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -5025,38 +5106,38 @@ fn pde_ffi_dispatcher_primary_impl(
 9 => wire__crate__api__image_hash__compute_dhash_impl(port, ptr, rust_vec_len, data_len),
 12 => wire__crate__api__simple__decompress_7z_impl(port, ptr, rust_vec_len, data_len),
 13 => wire__crate__api__simple__decompress_7z_flat_impl(port, ptr, rust_vec_len, data_len),
-25 => wire__crate__api__simple__init_app_impl(port, ptr, rust_vec_len, data_len),
-28 => wire__crate__api__translation__manga_normalizer_normalize_japanese_impl(port, ptr, rust_vec_len, data_len),
-29 => wire__crate__api__translation__manga_normalizer_polish_korean_translation_impl(port, ptr, rust_vec_len, data_len),
-30 => wire__crate__api__translation__manga_translation_engine_polish_korean_impl(port, ptr, rust_vec_len, data_len),
-31 => wire__crate__api__translation__manga_translation_engine_translate_japanese_batch_impl(port, ptr, rust_vec_len, data_len),
-32 => wire__crate__api__translation__manga_translation_engine_translate_japanese_to_korean_impl(port, ptr, rust_vec_len, data_len),
-33 => wire__crate__api__message_search__mobile_search_article_impl(port, ptr, rust_vec_len, data_len),
-35 => wire__crate__api__message_search__mobile_search_init_impl(port, ptr, rust_vec_len, data_len),
-37 => wire__crate__api__message_search__mobile_search_query_impl(port, ptr, rust_vec_len, data_len),
-38 => wire__crate__api__message_search__mobile_search_query_ex_impl(port, ptr, rust_vec_len, data_len),
-45 => wire__crate__api__html_parser__parse_eh_article_data_impl(port, ptr, rust_vec_len, data_len),
-47 => wire__crate__api__html_parser__parse_eh_extended_list_view_impl(port, ptr, rust_vec_len, data_len),
-54 => wire__crate__api__html_parser__parse_hitomi_gallery_impl(port, ptr, rust_vec_len, data_len),
-55 => wire__crate__api__html_parser__parse_hitomi_gallery_block_impl(port, ptr, rust_vec_len, data_len),
-63 => wire__crate__api__manga_vision__preprocess_and_detect_bubbles_impl(port, ptr, rust_vec_len, data_len),
-65 => wire__crate__api__manga_vision__preprocess_for_detector_impl(port, ptr, rust_vec_len, data_len),
-73 => wire__crate__api__ort_runner__run_comic_detector_impl(port, ptr, rust_vec_len, data_len),
-74 => wire__crate__api__ort_runner__run_en_ko_nmt_batch_impl(port, ptr, rust_vec_len, data_len),
-75 => wire__crate__api__ort_advanced__run_fumeto_ja_en_page_impl(port, ptr, rust_vec_len, data_len),
-76 => wire__crate__api__ort_advanced__run_hymt_batch_impl(port, ptr, rust_vec_len, data_len),
-77 => wire__crate__api__ort_runner__run_ja_ko_nmt_batch_impl(port, ptr, rust_vec_len, data_len),
-78 => wire__crate__api__llama_runner__run_llama_jako_batch_impl(port, ptr, rust_vec_len, data_len),
-79 => wire__crate__api__llama_runner__run_llama_jako_batch_configured_impl(port, ptr, rust_vec_len, data_len),
-80 => wire__crate__api__ort_runner__run_manga_ocr_mobile_batch_impl(port, ptr, rust_vec_len, data_len),
-81 => wire__crate__api__ort_advanced__run_manga_ocr_nar_batch_impl(port, ptr, rust_vec_len, data_len),
-82 => wire__crate__api__ort_runner__run_mt5_jako_batch_impl(port, ptr, rust_vec_len, data_len),
-83 => wire__crate__api__ort_advanced__run_nllb_nmt_batch_impl(port, ptr, rust_vec_len, data_len),
-84 => wire__crate__api__ort_advanced__run_ppocr_v5_batch_impl(port, ptr, rust_vec_len, data_len),
-85 => wire__crate__api__ort_advanced__run_qwen_enko_batch_impl(port, ptr, rust_vec_len, data_len),
-86 => wire__crate__api__ort_advanced__run_qwen_jako_batch_impl(port, ptr, rust_vec_len, data_len),
-93 => wire__crate__api__tag_index_store__tag_index_load_impl(port, ptr, rust_vec_len, data_len),
-105 => wire__crate__api__message_search__verify_fscm_file_impl(port, ptr, rust_vec_len, data_len),
+26 => wire__crate__api__simple__init_app_impl(port, ptr, rust_vec_len, data_len),
+29 => wire__crate__api__translation__manga_normalizer_normalize_japanese_impl(port, ptr, rust_vec_len, data_len),
+30 => wire__crate__api__translation__manga_normalizer_polish_korean_translation_impl(port, ptr, rust_vec_len, data_len),
+31 => wire__crate__api__translation__manga_translation_engine_polish_korean_impl(port, ptr, rust_vec_len, data_len),
+32 => wire__crate__api__translation__manga_translation_engine_translate_japanese_batch_impl(port, ptr, rust_vec_len, data_len),
+33 => wire__crate__api__translation__manga_translation_engine_translate_japanese_to_korean_impl(port, ptr, rust_vec_len, data_len),
+34 => wire__crate__api__message_search__mobile_search_article_impl(port, ptr, rust_vec_len, data_len),
+36 => wire__crate__api__message_search__mobile_search_init_impl(port, ptr, rust_vec_len, data_len),
+38 => wire__crate__api__message_search__mobile_search_query_impl(port, ptr, rust_vec_len, data_len),
+39 => wire__crate__api__message_search__mobile_search_query_ex_impl(port, ptr, rust_vec_len, data_len),
+46 => wire__crate__api__html_parser__parse_eh_article_data_impl(port, ptr, rust_vec_len, data_len),
+48 => wire__crate__api__html_parser__parse_eh_extended_list_view_impl(port, ptr, rust_vec_len, data_len),
+55 => wire__crate__api__html_parser__parse_hitomi_gallery_impl(port, ptr, rust_vec_len, data_len),
+56 => wire__crate__api__html_parser__parse_hitomi_gallery_block_impl(port, ptr, rust_vec_len, data_len),
+64 => wire__crate__api__manga_vision__preprocess_and_detect_bubbles_impl(port, ptr, rust_vec_len, data_len),
+66 => wire__crate__api__manga_vision__preprocess_for_detector_impl(port, ptr, rust_vec_len, data_len),
+74 => wire__crate__api__ort_runner__run_comic_detector_impl(port, ptr, rust_vec_len, data_len),
+75 => wire__crate__api__ort_runner__run_en_ko_nmt_batch_impl(port, ptr, rust_vec_len, data_len),
+76 => wire__crate__api__ort_advanced__run_fumeto_ja_en_page_impl(port, ptr, rust_vec_len, data_len),
+77 => wire__crate__api__ort_advanced__run_hymt_batch_impl(port, ptr, rust_vec_len, data_len),
+78 => wire__crate__api__ort_runner__run_ja_ko_nmt_batch_impl(port, ptr, rust_vec_len, data_len),
+79 => wire__crate__api__llama_runner__run_llama_jako_batch_impl(port, ptr, rust_vec_len, data_len),
+80 => wire__crate__api__llama_runner__run_llama_jako_batch_configured_impl(port, ptr, rust_vec_len, data_len),
+81 => wire__crate__api__ort_runner__run_manga_ocr_mobile_batch_impl(port, ptr, rust_vec_len, data_len),
+82 => wire__crate__api__ort_advanced__run_manga_ocr_nar_batch_impl(port, ptr, rust_vec_len, data_len),
+83 => wire__crate__api__ort_runner__run_mt5_jako_batch_impl(port, ptr, rust_vec_len, data_len),
+84 => wire__crate__api__ort_advanced__run_nllb_nmt_batch_impl(port, ptr, rust_vec_len, data_len),
+85 => wire__crate__api__ort_advanced__run_ppocr_v5_batch_impl(port, ptr, rust_vec_len, data_len),
+86 => wire__crate__api__ort_advanced__run_qwen_enko_batch_impl(port, ptr, rust_vec_len, data_len),
+87 => wire__crate__api__ort_advanced__run_qwen_jako_batch_impl(port, ptr, rust_vec_len, data_len),
+94 => wire__crate__api__tag_index_store__tag_index_load_impl(port, ptr, rust_vec_len, data_len),
+106 => wire__crate__api__message_search__verify_fscm_file_impl(port, ptr, rust_vec_len, data_len),
                         _ => unreachable!(),
                     }
 }
@@ -5130,202 +5211,207 @@ fn pde_ffi_dispatcher_sync_impl(
             rust_vec_len,
             data_len,
         ),
-        24 => wire__crate__api__simple__greet_impl(ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__nozomi__intersect_nozomi_ids_impl(ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__grouping__is_title_matched_sync_impl(ptr, rust_vec_len, data_len),
-        34 => {
+        24 => wire__crate__api__ort_runner__get_ort_backend_report_sync_impl(
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        25 => wire__crate__api__simple__greet_impl(ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__nozomi__intersect_nozomi_ids_impl(ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__grouping__is_title_matched_sync_impl(ptr, rust_vec_len, data_len),
+        35 => {
             wire__crate__api__message_search__mobile_search_cancel_impl(ptr, rust_vec_len, data_len)
         }
-        36 => wire__crate__api__message_search__mobile_search_progress_impl(
+        37 => wire__crate__api__message_search__mobile_search_progress_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        39 => wire__crate__api__message_search__mobile_search_set_popular_ids_impl(
+        40 => wire__crate__api__message_search__mobile_search_set_popular_ids_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        40 => {
+        41 => {
             wire__crate__api__message_search__mobile_search_unload_impl(ptr, rust_vec_len, data_len)
         }
-        41 => {
+        42 => {
             wire__crate__api__translation__normalize_japanese_sync_impl(ptr, rust_vec_len, data_len)
         }
-        42 => {
+        43 => {
             wire__crate__api__hangul__normalize_search_query_typos_impl(ptr, rust_vec_len, data_len)
         }
-        43 => wire__crate__api__grouping__normalize_title_sync_impl(ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__llama_runner__notify_llama_app_background_sync_impl(
+        44 => wire__crate__api__grouping__normalize_title_sync_impl(ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__llama_runner__notify_llama_app_background_sync_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        46 => wire__crate__api__html_parser__parse_eh_article_data_sync_impl(
+        47 => wire__crate__api__html_parser__parse_eh_article_data_sync_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        48 => wire__crate__api__html_parser__parse_eh_extended_list_view_sync_impl(
+        49 => wire__crate__api__html_parser__parse_eh_extended_list_view_sync_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        49 => wire__crate__api__html_parser__parse_eh_image_address_sync_impl(
+        50 => wire__crate__api__html_parser__parse_eh_image_address_sync_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        50 => wire__crate__api__html_parser__parse_eh_images_url_sync_impl(
+        51 => wire__crate__api__html_parser__parse_eh_images_url_sync_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        51 => {
+        52 => {
             wire__crate__api__html_parser__parse_eh_list_view_sync_impl(ptr, rust_vec_len, data_len)
         }
-        52 => wire__crate__api__html_parser__parse_eh_minimal_list_view_sync_impl(
+        53 => wire__crate__api__html_parser__parse_eh_minimal_list_view_sync_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        53 => wire__crate__api__html_parser__parse_eh_thumbnail_view_sync_impl(
+        54 => wire__crate__api__html_parser__parse_eh_thumbnail_view_sync_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        56 => wire__crate__api__nozomi__parse_nozomi_bytes_impl(ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__translation__parse_slm_batch_output_sync_impl(
+        57 => wire__crate__api__nozomi__parse_nozomi_bytes_impl(ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__translation__parse_slm_batch_output_sync_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        58 => wire__crate__api__translation__polish_korean_translation_sync_impl(
+        59 => wire__crate__api__translation__polish_korean_translation_sync_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        59 => wire__crate__api__ml_ops__postprocess_detector_boxes_sync_impl(
+        60 => wire__crate__api__ml_ops__postprocess_detector_boxes_sync_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        60 => {
+        61 => {
             wire__crate__api__ml_ops__prepare_detector_tensor_sync_impl(ptr, rust_vec_len, data_len)
         }
-        61 => wire__crate__api__ml_ops__prepare_manga_ocr_tensor_sync_impl(
+        62 => wire__crate__api__ml_ops__prepare_manga_ocr_tensor_sync_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        62 => wire__crate__api__ml_ops__prepare_ppocr_line_tensor_sync_impl(
+        63 => wire__crate__api__ml_ops__prepare_ppocr_line_tensor_sync_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        64 => wire__crate__api__manga_vision__preprocess_and_detect_bubbles_sync_impl(
+        65 => wire__crate__api__manga_vision__preprocess_and_detect_bubbles_sync_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        66 => wire__crate__api__manga_vision__preprocess_for_detector_sync_impl(
+        67 => wire__crate__api__manga_vision__preprocess_for_detector_sync_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        67 => wire__crate__api__manga_vision__preprocess_manga_grayscale_impl(
+        68 => wire__crate__api__manga_vision__preprocess_manga_grayscale_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        68 => wire__crate__api__device_probe__probe_device_capabilities_sync_impl(
+        69 => wire__crate__api__device_probe__probe_device_capabilities_sync_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        69 => wire__crate__api__message_search__recommended_mobile_budget_mb_impl(
+        70 => wire__crate__api__message_search__recommended_mobile_budget_mb_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        70 => wire__crate__api__device_probe__refresh_device_capabilities_sync_impl(
+        71 => wire__crate__api__device_probe__refresh_device_capabilities_sync_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        71 => wire__crate__api__llama_runner__reset_llama_crash_guard_sync_impl(
+        72 => wire__crate__api__llama_runner__reset_llama_crash_guard_sync_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        72 => wire__crate__api__hangul__restore_hangul_typo_impl(ptr, rust_vec_len, data_len),
-        87 => wire__crate__api__ml_ops__select_next_token_sync_impl(ptr, rust_vec_len, data_len),
-        88 => wire__crate__api__tag_index_store__tag_index_calculate_similars_impl(
+        73 => wire__crate__api__hangul__restore_hangul_typo_impl(ptr, rust_vec_len, data_len),
+        88 => wire__crate__api__ml_ops__select_next_token_sync_impl(ptr, rust_vec_len, data_len),
+        89 => wire__crate__api__tag_index_store__tag_index_calculate_similars_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        89 => {
+        90 => {
             wire__crate__api__tag_index_store__tag_index_get_count_impl(ptr, rust_vec_len, data_len)
         }
-        90 => wire__crate__api__tag_index_store__tag_index_get_group_counts_impl(
+        91 => wire__crate__api__tag_index_store__tag_index_get_group_counts_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        91 => wire__crate__api__tag_index_store__tag_index_get_related_pairs_impl(
+        92 => wire__crate__api__tag_index_store__tag_index_get_related_pairs_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        92 => {
+        93 => {
             wire__crate__api__tag_index_store__tag_index_is_loaded_impl(ptr, rust_vec_len, data_len)
         }
-        94 => wire__crate__api__tag_index_store__tag_index_search_contains_impl(
+        95 => wire__crate__api__tag_index_store__tag_index_search_contains_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        95 => wire__crate__api__tag_index_store__tag_index_search_fuzzy_impl(
+        96 => wire__crate__api__tag_index_store__tag_index_search_fuzzy_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        96 => wire__crate__api__translation__translate_manga_japanese_batch_sync_impl(
+        97 => wire__crate__api__translation__translate_manga_japanese_batch_sync_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        97 => wire__crate__api__translation__translate_manga_japanese_sync_impl(
+        98 => wire__crate__api__translation__translate_manga_japanese_sync_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        98 => wire__crate__api__nozomi__union_nozomi_ids_impl(ptr, rust_vec_len, data_len),
-        99 => wire__crate__api__ort_advanced__unload_advanced_ort_models_sync_impl(
+        99 => wire__crate__api__nozomi__union_nozomi_ids_impl(ptr, rust_vec_len, data_len),
+        100 => wire__crate__api__ort_advanced__unload_advanced_ort_models_sync_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        100 => wire__crate__api__llama_runner__unload_llama_if_idle_sync_impl(
+        101 => wire__crate__api__llama_runner__unload_llama_if_idle_sync_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        101 => wire__crate__api__llama_runner__unload_llama_model_sync_impl(
+        102 => wire__crate__api__llama_runner__unload_llama_model_sync_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        102 => {
+        103 => {
             wire__crate__api__ort_advanced__unload_ppocr_v5_sync_impl(ptr, rust_vec_len, data_len)
         }
-        103 => wire__crate__api__ort_runner__unload_rust_ort_models_sync_impl(
+        104 => wire__crate__api__ort_runner__unload_rust_ort_models_sync_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        104 => wire__crate__api__ml_ops__update_manga_ocr_kv_cache_sync_impl(
+        105 => wire__crate__api__ml_ops__update_manga_ocr_kv_cache_sync_impl(
             ptr,
             rust_vec_len,
             data_len,
@@ -5994,6 +6080,54 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::message_search::MobileSearchR
     for crate::api::message_search::MobileSearchResponse
 {
     fn into_into_dart(self) -> crate::api::message_search::MobileSearchResponse {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::ort_runner::OrtBackendReport {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.is_exynos_npu.into_into_dart().into_dart(),
+            self.nnapi_accelerator.into_into_dart().into_dart(),
+            self.nnapi_devices.into_into_dart().into_dart(),
+            self.xnnpack_threads.into_into_dart().into_dart(),
+            self.models.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::ort_runner::OrtBackendReport
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::ort_runner::OrtBackendReport>
+    for crate::api::ort_runner::OrtBackendReport
+{
+    fn into_into_dart(self) -> crate::api::ort_runner::OrtBackendReport {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::ort_runner::OrtModelBackendStatus {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.model_tag.into_into_dart().into_dart(),
+            self.profile.into_into_dart().into_dart(),
+            self.active_backend.into_into_dart().into_dart(),
+            self.fallback_reason.into_into_dart().into_dart(),
+            self.nnapi_blacklisted.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::ort_runner::OrtModelBackendStatus
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::ort_runner::OrtModelBackendStatus>
+    for crate::api::ort_runner::OrtModelBackendStatus
+{
+    fn into_into_dart(self) -> crate::api::ort_runner::OrtModelBackendStatus {
         self
     }
 }
@@ -6670,6 +6804,16 @@ impl SseEncode for Vec<Option<String>> {
     }
 }
 
+impl SseEncode for Vec<crate::api::ort_runner::OrtModelBackendStatus> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::ort_runner::OrtModelBackendStatus>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<f32> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -7001,6 +7145,28 @@ impl SseEncode for Option<Vec<u8>> {
         if let Some(value) = self {
             <Vec<u8>>::sse_encode(value, serializer);
         }
+    }
+}
+
+impl SseEncode for crate::api::ort_runner::OrtBackendReport {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_exynos_npu, serializer);
+        <String>::sse_encode(self.nnapi_accelerator, serializer);
+        <Vec<String>>::sse_encode(self.nnapi_devices, serializer);
+        <u32>::sse_encode(self.xnnpack_threads, serializer);
+        <Vec<crate::api::ort_runner::OrtModelBackendStatus>>::sse_encode(self.models, serializer);
+    }
+}
+
+impl SseEncode for crate::api::ort_runner::OrtModelBackendStatus {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.model_tag, serializer);
+        <String>::sse_encode(self.profile, serializer);
+        <String>::sse_encode(self.active_backend, serializer);
+        <String>::sse_encode(self.fallback_reason, serializer);
+        <bool>::sse_encode(self.nnapi_blacklisted, serializer);
     }
 }
 

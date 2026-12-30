@@ -16,40 +16,11 @@ use ort::value::{DynValue, Tensor, TensorRef};
 
 use crate::api::manga_vision::TextBoxInput;
 use crate::api::ml_ops::postprocess_detector_boxes_sync;
-
-static ORT_INIT: OnceLock<Result<(), String>> = OnceLock::new();
-
-fn ensure_ort_initialized() -> Result<(), String> {
-    ORT_INIT
-        .get_or_init(|| {
-            let lib_name = if cfg!(target_os = "android") {
-                "libonnxruntime.so"
-            } else if cfg!(target_os = "windows") {
-                "onnxruntime.dll"
-            } else if cfg!(target_os = "macos") {
-                "libonnxruntime.dylib"
-            } else {
-                "libonnxruntime.so"
-            };
-            ort::init_from(lib_name)
-                .commit()
-                .map(|_| ())
-                .map_err(|e| format!("ORT 동적 로드 실패 ({lib_name}): {e}"))
-        })
-        .clone()
-}
-
-fn build_fast_session(path: &str) -> Result<Session, String> {
-    ensure_ort_initialized()?;
-    Session::builder()
-        .map_err(|e| format!("ORT SessionBuilder 생성 실패: {e}"))?
-        .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level3)
-        .map_err(|e| format!("ORT 최적화 레벨 설정 실패: {e}"))?
-        .with_intra_threads(4)
-        .map_err(|e| format!("ORT 스레드 설정 실패: {e}"))?
-        .commit_from_file(path)
-        .map_err(|e| format!("ONNX 모델 로드 실패 ({path}): {e}"))
-}
+use crate::device_probe_core::probe_ort_nnapi_cached;
+use crate::ort_session::{
+    SessionProfile, build_session_with_profile, mark_nnapi_runtime_failed,
+    snapshot_runtime_entries,
+};
 
 fn select_next_token_slice(
     logits: &[f32],
@@ -124,6 +95,7 @@ fn select_next_token_slice(
 struct MangaOcrState {
     dir: String,
     encoder: Session,
+    encoder_backend: String,
     decoder_init: Session,
     decoder_step: Session,
     id_to_tok: HashMap<i64, String>,
@@ -158,15 +130,28 @@ fn load_manga_ocr_state(model_dir: &str) -> Result<MangaOcrState, String> {
         id_to_tok.insert(idx as i64, tok);
     }
 
-    let encoder = build_fast_session(dir.join("encoder.onnx").to_str().unwrap_or_default())?;
-    let decoder_init =
-        build_fast_session(dir.join("decoder_init.onnx").to_str().unwrap_or_default())?;
-    let decoder_step =
-        build_fast_session(dir.join("decoder_step.onnx").to_str().unwrap_or_default())?;
+    let built_encoder = build_session_with_profile(
+        "manga_ocr_encoder",
+        dir.join("encoder.onnx").to_str().unwrap_or_default(),
+        SessionProfile::VisionStatic,
+    )?;
+    let decoder_init = build_session_with_profile(
+        "manga_ocr_decoder_init",
+        dir.join("decoder_init.onnx").to_str().unwrap_or_default(),
+        SessionProfile::StandardCpu,
+    )?
+    .session;
+    let decoder_step = build_session_with_profile(
+        "manga_ocr_decoder_step",
+        dir.join("decoder_step.onnx").to_str().unwrap_or_default(),
+        SessionProfile::StandardCpu,
+    )?
+    .session;
 
     Ok(MangaOcrState {
         dir: model_dir.to_string(),
-        encoder,
+        encoder: built_encoder.session,
+        encoder_backend: built_encoder.backend,
         decoder_init,
         decoder_step,
         id_to_tok,
@@ -211,6 +196,21 @@ fn decode_manga_ocr_tokens(state: &MangaOcrState, ids: &[i64]) -> String {
     sb.trim().to_string()
 }
 
+fn extract_encoder_hidden(
+    mut enc_out: ort::session::SessionOutputs<'_>,
+    out_name: &str,
+) -> Result<DynValue, String> {
+    if let Some(v) = enc_out.remove(out_name) {
+        Ok(v)
+    } else if let Some(v) = enc_out.remove("StatefulPartitionedCall:0") {
+        Ok(v)
+    } else if let Some(v) = enc_out.remove("last_hidden_state") {
+        Ok(v)
+    } else {
+        Err("인코더 출력 누락".to_string())
+    }
+}
+
 fn run_single_manga_ocr(
     state: &mut MangaOcrState,
     crop_224: &[u8],
@@ -246,20 +246,50 @@ fn run_single_manga_ocr(
             .first()
             .map(|o| o.name.clone())
             .unwrap_or_else(|| "StatefulPartitionedCall:0".to_string());
-        let img_ref = TensorRef::from_array_view(([1usize, 3, 224, 224], state.img_buf.as_slice()))
-            .map_err(|e| format!("인코더 텐서 생성 실패: {e}"))?;
-        let mut enc_out = state
-            .encoder
-            .run(ort::inputs![in_name.as_str() => img_ref])
-            .map_err(|e| format!("인코더 실행 실패: {e}"))?;
-        if let Some(v) = enc_out.remove(&out_name) {
-            v
-        } else if let Some(v) = enc_out.remove("StatefulPartitionedCall:0") {
-            v
-        } else if let Some(v) = enc_out.remove("last_hidden_state") {
-            v
-        } else {
-            return Err("인코더 출력 누락".to_string());
+        let mut enc_hidden_opt: Option<DynValue> = None;
+        let mut nnapi_err: Option<String> = None;
+        {
+            let img_ref =
+                TensorRef::from_array_view(([1usize, 3, 224, 224], state.img_buf.as_slice()))
+                    .map_err(|e| format!("인코더 텐서 생성 실패: {e}"))?;
+            match state.encoder.run(ort::inputs![in_name.as_str() => img_ref]) {
+                Ok(enc_out) => {
+                    enc_hidden_opt = Some(extract_encoder_hidden(enc_out, &out_name)?);
+                }
+                Err(e) => {
+                    if state.encoder_backend != "nnapi_exynos" && state.encoder_backend != "nnapi_exynos_compat" {
+                        return Err(format!("인코더 실행 실패: {e}"));
+                    }
+                    nnapi_err = Some(e.to_string());
+                }
+            }
+        }
+        match enc_hidden_opt {
+            Some(v) => v,
+            None => {
+                mark_nnapi_runtime_failed(
+                    "manga_ocr_encoder",
+                    nnapi_err.as_deref().unwrap_or("unknown"),
+                );
+                let enc_path = Path::new(&state.dir).join("encoder.onnx");
+                let rebuilt = build_session_with_profile(
+                    "manga_ocr_encoder",
+                    enc_path.to_str().unwrap_or_default(),
+                    SessionProfile::VisionStatic,
+                )?;
+                state.encoder = rebuilt.session;
+                state.encoder_backend = rebuilt.backend;
+                let retry_ref = TensorRef::from_array_view((
+                    [1usize, 3, 224, 224],
+                    state.img_buf.as_slice(),
+                ))
+                .map_err(|re| format!("인코더 텐서 재생성 실패: {re}"))?;
+                let enc_out = state
+                    .encoder
+                    .run(ort::inputs![in_name.as_str() => retry_ref])
+                    .map_err(|re| format!("인코더 실행 실패(폴백): {re}"))?;
+                extract_encoder_hidden(enc_out, &out_name)?
+            }
         }
     };
 
@@ -404,6 +434,7 @@ pub fn run_manga_ocr_mobile_batch(
 struct ComicDetectorState {
     path: String,
     session: Session,
+    active_backend: String,
     img_buf: Vec<f32>,
 }
 
@@ -411,6 +442,29 @@ static DETECTOR_STATE: OnceLock<Mutex<Option<ComicDetectorState>>> = OnceLock::n
 
 fn detector_mutex() -> &'static Mutex<Option<ComicDetectorState>> {
     DETECTOR_STATE.get_or_init(|| Mutex::new(None))
+}
+
+fn extract_detector_outputs(
+    out: ort::session::SessionOutputs<'_>,
+) -> Result<(Vec<i32>, Vec<f32>, Vec<f32>), String> {
+    let labels: Vec<i32> = if let Ok((_, l64)) = out["labels"].try_extract_tensor::<i64>() {
+        l64.iter().map(|&v| v as i32).collect()
+    } else if let Ok((_, l32)) = out["labels"].try_extract_tensor::<i32>() {
+        l32.to_vec()
+    } else {
+        return Err("Detector labels 추출 실패: 알 수 없는 텐서 타입".to_string());
+    };
+    let boxes: Vec<f32> = out["boxes"]
+        .try_extract_tensor::<f32>()
+        .map_err(|e| format!("Detector boxes 추출 실패: {e}"))?
+        .1
+        .to_vec();
+    let scores: Vec<f32> = out["scores"]
+        .try_extract_tensor::<f32>()
+        .map_err(|e| format!("Detector scores 추출 실패: {e}"))?
+        .1
+        .to_vec();
+    Ok((labels, boxes, scores))
 }
 
 pub fn run_comic_detector(
@@ -435,10 +489,15 @@ pub fn run_comic_detector(
         None => true,
     };
     if need_load {
-        let session = build_fast_session(&model_path)?;
+        let built = build_session_with_profile(
+            "comic_detector",
+            &model_path,
+            SessionProfile::VisionStatic,
+        )?;
         *guard = Some(ComicDetectorState {
             path: model_path.clone(),
-            session,
+            session: built.session,
+            active_backend: built.backend,
             img_buf: vec![0.0f32; needed],
         });
     }
@@ -449,11 +508,6 @@ pub fn run_comic_detector(
     }
 
     let size_arr = [target_w as i64, target_h as i64];
-    let img_ref = TensorRef::from_array_view(([1usize, 3, 640, 640], state.img_buf.as_slice()))
-        .map_err(|e| format!("Detector 입력 텐서 실패: {e}"))?;
-    let size_ref = TensorRef::from_array_view(([1usize, 2], size_arr.as_slice()))
-        .map_err(|e| format!("Detector 크기 텐서 실패: {e}"))?;
-
     let in_img = state
         .session
         .inputs
@@ -471,31 +525,57 @@ pub fn run_comic_detector(
         .map(|i| i.name.clone())
         .unwrap_or_else(|| "orig_target_sizes".to_string());
 
-    let out = state
-        .session
-        .run(ort::inputs![
+    let mut extracted_opt: Option<(Vec<i32>, Vec<f32>, Vec<f32>)> = None;
+    let mut nnapi_err: Option<String> = None;
+    {
+        let img_ref = TensorRef::from_array_view(([1usize, 3, 640, 640], state.img_buf.as_slice()))
+            .map_err(|e| format!("Detector 입력 텐서 실패: {e}"))?;
+        let size_ref = TensorRef::from_array_view(([1usize, 2], size_arr.as_slice()))
+            .map_err(|e| format!("Detector 크기 텐서 실패: {e}"))?;
+        match state.session.run(ort::inputs![
             in_img.as_str() => img_ref,
             in_size.as_str() => size_ref
-        ])
-        .map_err(|e| format!("Detector 실행 실패: {e}"))?;
-
-    let labels: Vec<i32> = if let Ok((_, l64)) = out["labels"].try_extract_tensor::<i64>() {
-        l64.iter().map(|&v| v as i32).collect()
-    } else if let Ok((_, l32)) = out["labels"].try_extract_tensor::<i32>() {
-        l32.to_vec()
-    } else {
-        return Err("Detector labels 추출 실패: 알 수 없는 텐서 타입".to_string());
+        ]) {
+            Ok(out) => {
+                extracted_opt = Some(extract_detector_outputs(out)?);
+            }
+            Err(e) => {
+                if state.active_backend != "nnapi_exynos" && state.active_backend != "nnapi_exynos_compat" {
+                    return Err(format!("Detector 실행 실패: {e}"));
+                }
+                nnapi_err = Some(e.to_string());
+            }
+        }
+    }
+    let (labels, boxes, scores) = match extracted_opt {
+        Some(v) => v,
+        None => {
+            mark_nnapi_runtime_failed(
+                "comic_detector",
+                nnapi_err.as_deref().unwrap_or("unknown"),
+            );
+            let rebuilt = build_session_with_profile(
+                "comic_detector",
+                &model_path,
+                SessionProfile::VisionStatic,
+            )?;
+            state.session = rebuilt.session;
+            state.active_backend = rebuilt.backend;
+            let retry_img =
+                TensorRef::from_array_view(([1usize, 3, 640, 640], state.img_buf.as_slice()))
+                    .map_err(|re| format!("Detector 입력 텐서 재생성 실패: {re}"))?;
+            let retry_size = TensorRef::from_array_view(([1usize, 2], size_arr.as_slice()))
+                .map_err(|re| format!("Detector 크기 텐서 재생성 실패: {re}"))?;
+            let out = state
+                .session
+                .run(ort::inputs![
+                    in_img.as_str() => retry_img,
+                    in_size.as_str() => retry_size
+                ])
+                .map_err(|re| format!("Detector 실행 실패(폴백): {re}"))?;
+            extract_detector_outputs(out)?
+        }
     };
-    let boxes: Vec<f32> = out["boxes"]
-        .try_extract_tensor::<f32>()
-        .map_err(|e| format!("Detector boxes 추출 실패: {e}"))?
-        .1
-        .to_vec();
-    let scores: Vec<f32> = out["scores"]
-        .try_extract_tensor::<f32>()
-        .map_err(|e| format!("Detector scores 추출 실패: {e}"))?
-        .1
-        .to_vec();
 
     Ok(postprocess_detector_boxes_sync(
         labels,
@@ -659,8 +739,18 @@ fn load_en_ko_state(model_dir: &str) -> Result<EnKoNmtState, String> {
             }
         }
 
-        let encoder = build_fast_session(enc_path.to_str().unwrap_or_default())?;
-        let decoder = build_fast_session(dec_path.to_str().unwrap_or_default())?;
+        let encoder = build_session_with_profile(
+            "enko_ket5_encoder",
+            enc_path.to_str().unwrap_or_default(),
+            SessionProfile::StandardCpu,
+        )?
+        .session;
+        let decoder = build_session_with_profile(
+            "enko_ket5_decoder",
+            dec_path.to_str().unwrap_or_default(),
+            SessionProfile::StandardCpu,
+        )?
+        .session;
         let dec_past_entries: Vec<(String, String, bool)> = decoder
             .inputs
             .iter()
@@ -715,8 +805,18 @@ fn load_en_ko_state(model_dir: &str) -> Result<EnKoNmtState, String> {
         tgt_id_to_tok.insert(v, k);
     }
 
-    let encoder = build_fast_session(enc_path.to_str().unwrap_or_default())?;
-    let decoder = build_fast_session(dec_path.to_str().unwrap_or_default())?;
+    let encoder = build_session_with_profile(
+        "enko_bergamot_encoder",
+        enc_path.to_str().unwrap_or_default(),
+        SessionProfile::StandardCpu,
+    )?
+    .session;
+    let decoder = build_session_with_profile(
+        "enko_bergamot_decoder",
+        dec_path.to_str().unwrap_or_default(),
+        SessionProfile::StandardCpu,
+    )?
+    .session;
     let dec_past_entries: Vec<(String, String, bool)> = decoder
         .inputs
         .iter()
@@ -1314,16 +1414,22 @@ fn load_ja_ko_state(model_dir: &str) -> Result<JaKoNmtState, String> {
         }
     }
 
-    let encoder = build_fast_session(
+    let encoder = build_session_with_profile(
+        "jako_nmt_encoder",
         dir.join("encoder_model.onnx")
             .to_str()
             .unwrap_or_default(),
-    )?;
-    let decoder = build_fast_session(
+        SessionProfile::StandardCpu,
+    )?
+    .session;
+    let decoder = build_session_with_profile(
+        "jako_nmt_decoder",
         dir.join("decoder_model_merged.onnx")
             .to_str()
             .unwrap_or_default(),
-    )?;
+        SessionProfile::StandardCpu,
+    )?
+    .session;
     let dec_past_names: Vec<String> = decoder
         .inputs
         .iter()
@@ -1592,6 +1698,52 @@ pub fn run_ja_ko_nmt_batch(
         out.push(translate_ja_ko_single(state, t, max_new_tokens as usize)?);
     }
     Ok(out)
+}
+
+#[derive(Debug, Clone)]
+pub struct OrtModelBackendStatus {
+    pub model_tag: String,
+    pub profile: String,
+    pub active_backend: String,
+    pub fallback_reason: String,
+    pub nnapi_blacklisted: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct OrtBackendReport {
+    pub is_exynos_npu: bool,
+    pub nnapi_accelerator: String,
+    pub nnapi_devices: Vec<String>,
+    pub xnnpack_threads: u32,
+    pub models: Vec<OrtModelBackendStatus>,
+}
+
+/// 현재 ORT EP 라우팅·Exynos NNAPI 프로빙·모델별 실제 활성 백엔드 진단 리포트 조회
+#[flutter_rust_bridge::frb(sync)]
+pub fn get_ort_backend_report_sync() -> OrtBackendReport {
+    let nnapi = probe_ort_nnapi_cached();
+    let nnapi_devices = nnapi
+        .devices
+        .iter()
+        .map(|d| format!("{} (type={}, level={})", d.name, d.device_type, d.feature_level))
+        .collect();
+    let models = snapshot_runtime_entries()
+        .into_iter()
+        .map(|e| OrtModelBackendStatus {
+            model_tag: e.model_tag,
+            profile: e.profile,
+            active_backend: e.active_backend,
+            fallback_reason: e.fallback_reason,
+            nnapi_blacklisted: e.nnapi_blacklisted,
+        })
+        .collect();
+    OrtBackendReport {
+        is_exynos_npu: nnapi.is_exynos_npu,
+        nnapi_accelerator: nnapi.accelerator_name.clone(),
+        nnapi_devices,
+        xnnpack_threads: 0,
+        models,
+    }
 }
 
 /// 모델 삭제 시 Rust 측 캐시된 ONNX 세션을 모두 해제

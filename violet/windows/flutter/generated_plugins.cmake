@@ -8,6 +8,7 @@ list(APPEND FLUTTER_PLUGIN_LIST
   firebase_core
   flutter_inappwebview_windows
   flutter_js
+  flutter_onnxruntime
   fullscreen_window
   permission_handler_windows
   url_launcher_windows

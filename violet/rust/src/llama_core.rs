@@ -1070,8 +1070,8 @@ fn build_prompt_spec(profile_id: &str, use_compact_prompt: bool) -> PromptSpec {
         }
     } else if is_compact {
         PromptSpec {
-            prefix_key: "qwen3_compact_v1".to_string(),
-            prefix: "<|im_start|>user\n<|ja2ko|>\n".to_string(),
+            prefix_key: "qwen3_compact_v2".to_string(),
+            prefix: "<|im_start|>user\n<|ja2ko|>\nTransliterate person and proper names phonetically into Korean instead of translating their meaning.\n".to_string(),
             suffix_tail: "<|im_end|>\n<|im_start|>assistant\n".to_string(),
             compact_delimiter: true,
             single_line_raw: false,
@@ -1079,8 +1079,8 @@ fn build_prompt_spec(profile_id: &str, use_compact_prompt: bool) -> PromptSpec {
         }
     } else {
         PromptSpec {
-            prefix_key: "qwen3_no_think_v1".to_string(),
-            prefix: "<|im_start|>user\nTranslate the following Japanese manga dialogue lines into natural colloquial Korean (preserving 반말/존댓말 tone). Output ONLY numbered lines [1]..[N] with no explanation.\n".to_string(),
+            prefix_key: "qwen3_no_think_v2".to_string(),
+            prefix: "<|im_start|>user\nTranslate the following Japanese manga dialogue lines into natural colloquial Korean (preserving 반말/존댓말 tone). Transliterate person and proper names phonetically into Korean instead of translating their meaning. Output ONLY numbered lines [1]..[N] with no explanation.\n".to_string(),
             suffix_tail: "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n".to_string(),
             compact_delimiter: false,
             single_line_raw: false,
@@ -2258,6 +2258,20 @@ mod tests {
         assert_eq!(fg_res.active_backend, "cpu");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_qwen3_prompt_spec_transliterates_names() {
+        let compact = build_prompt_spec("qwen3_compact", true);
+        assert_eq!(compact.prefix_key, "qwen3_compact_v2");
+        assert!(compact.prefix.contains("Transliterate person and proper names phonetically"));
+
+        let no_think = build_prompt_spec("qwen3_no_think", false);
+        assert_eq!(no_think.prefix_key, "qwen3_no_think_v2");
+        assert!(no_think.prefix.contains("Transliterate person and proper names phonetically"));
+
+        let hymt = build_prompt_spec("hymt_official_single", false);
+        assert!(!hymt.prefix.contains("Transliterate person"));
     }
 
     #[test]

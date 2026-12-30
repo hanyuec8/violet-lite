@@ -5,7 +5,9 @@ import 'dart:collection';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:violet/component/hentai_download_manager.dart';
 import 'package:violet/component/hitomi/hybrid_loader.dart';
+import 'package:violet/database/expunged_database.dart';
 import 'package:violet/database/query.dart';
 import 'package:violet/database/user/record.dart';
 import 'package:violet/locale/locale.dart';
@@ -42,6 +44,7 @@ class _RecordViewPageState extends State<RecordViewPage> {
   List<RecordArticleItem> _items = [];
   List<RecordArticleItem> _filteredItems = [];
   List<QueryResult> _usableTabList = [];
+  int _loadGeneration = 0;
   final FilterController _filterController = FilterController(
     heroKey: 'record_filter',
   );
@@ -58,6 +61,7 @@ class _RecordViewPageState extends State<RecordViewPage> {
   }
 
   Future<void> _loadRecords() async {
+    final generation = ++_loadGeneration;
     setState(() {
       _isLoading = true;
       _errorMessage = null;
@@ -76,7 +80,7 @@ class _RecordViewPageState extends State<RecordViewPage> {
       }
 
       if (distinctLogs.isEmpty) {
-        if (mounted) {
+        if (mounted && generation == _loadGeneration) {
           setState(() {
             _items = [];
             _usableTabList = [];
@@ -123,52 +127,110 @@ class _RecordViewPageState extends State<RecordViewPage> {
         }
       }
 
-      // 3. 여전히 누락된 작품 온라인 조회 (경량, 최대 20개, 2초 타임아웃)
-      final stillMissing = intIds
+      // 3. 로컬 expunged.db (삭제 보존작) 전체 누락 항목 일괄 조회
+      final afterCacheMissing = intIds
           .where((id) => !resultMap.containsKey(id) || _isIdOnly(resultMap[id]!))
-          .take(20)
           .toList();
-      if (stillMissing.isNotEmpty && !Settings.recordSearchDatabaseOnly.value) {
-        await Future.wait(
-          stillMissing.map((id) async {
-            try {
-              final res = await HybridLoader.idQueryHitomiFast(id)
-                  .timeout(const Duration(seconds: 2));
-              if (!_isIdOnly(res)) {
-                resultMap[id] = res;
-              }
-            } catch (_) {}
-          }),
-        );
+      if (afterCacheMissing.isNotEmpty) {
+        const expungedChunkSize = 20;
+        for (var i = 0; i < afterCacheMissing.length; i += expungedChunkSize) {
+          final chunk = afterCacheMissing.sublist(
+            i,
+            (i + expungedChunkSize < afterCacheMissing.length)
+                ? i + expungedChunkSize
+                : afterCacheMissing.length,
+          );
+          final found = await Future.wait(
+            chunk.map((id) => ExpungedDatabaseManager.queryId(id)),
+          );
+          for (var j = 0; j < chunk.length; j++) {
+            final qr = found[j];
+            if (qr != null && !_isIdOnly(qr)) {
+              resultMap[chunk[j]] = qr;
+              HybridLoader.cacheMetadata(qr);
+            }
+          }
+        }
       }
 
-      // 4. 결과 매핑
-      final items = distinctLogs.map((readLog) {
-        final id = int.tryParse(readLog.articleId());
-        final qr = id != null ? resultMap[id] : null;
-        return RecordArticleItem(
-          readLog: readLog,
-          queryResult: qr,
-        );
-      }).toList();
+      void publishSnapshot() {
+        final items = distinctLogs.map((readLog) {
+          final id = int.tryParse(readLog.articleId());
+          final qr = id != null ? resultMap[id] : null;
+          return RecordArticleItem(
+            readLog: readLog,
+            queryResult: qr,
+          );
+        }).toList();
 
-      final usableTabList = items
-          .map((e) => e.queryResult)
-          .whereType<QueryResult>()
-          .where((e) => !_isIdOnly(e))
+        final usableTabList = items
+            .map((e) => e.queryResult)
+            .whereType<QueryResult>()
+            .where((e) => !_isIdOnly(e))
+            .toList();
+
+        if (mounted && generation == _loadGeneration) {
+          setState(() {
+            _items = items;
+            _usableTabList = usableTabList;
+            _applyRecordFilter();
+            _isLoading = false;
+          });
+        }
+      }
+
+      // 로컬·캐시·expunged.db 조회 결과로 즉시 화면 표시 (무한로딩 방지)
+      publishSnapshot();
+
+      // 4. 누락된 항목은 백그라운드에서 최근 40개까지 청크 단위로 점진 복구
+      final stillMissing = intIds
+          .where((id) => !resultMap.containsKey(id) || _isIdOnly(resultMap[id]!))
+          .take(40)
           .toList();
-
-      if (mounted) {
-        setState(() {
-          _items = items;
-          _usableTabList = usableTabList;
-          _applyRecordFilter();
-          _isLoading = false;
-        });
+      if (stillMissing.isNotEmpty && !Settings.recordSearchDatabaseOnly.value) {
+        final dlManager = HentaiDonwloadManager.instance();
+        const onlineChunkSize = 8;
+        for (var i = 0; i < stillMissing.length; i += onlineChunkSize) {
+          if (!mounted || generation != _loadGeneration) return;
+          final chunk = stillMissing.sublist(
+            i,
+            (i + onlineChunkSize < stillMissing.length)
+                ? i + onlineChunkSize
+                : stillMissing.length,
+          );
+          var updated = false;
+          await Future.wait(
+            chunk.map((id) async {
+              try {
+                final res = await HybridLoader.idQueryHitomiFast(id)
+                    .timeout(const Duration(seconds: 3));
+                if (!_isIdOnly(res) && res.title() != '#$id') {
+                  resultMap[id] = res;
+                  HybridLoader.cacheMetadata(res);
+                  updated = true;
+                  return;
+                }
+              } catch (_) {}
+              try {
+                final fallback = await dlManager
+                    .verifyOnlineArticle(id.toString())
+                    .timeout(const Duration(seconds: 4));
+                if (fallback != null && !_isIdOnly(fallback)) {
+                  resultMap[id] = fallback;
+                  HybridLoader.cacheMetadata(fallback);
+                  updated = true;
+                }
+              } catch (_) {}
+            }),
+          );
+          if (updated && mounted && generation == _loadGeneration) {
+            publishSnapshot();
+          }
+        }
       }
     } catch (e, st) {
       Logger.error('[RecordViewPage-Load] E: $e\n$st');
-      if (mounted) {
+      if (mounted && generation == _loadGeneration) {
         setState(() {
           _errorMessage = '$e';
           _isLoading = false;
@@ -189,6 +251,54 @@ class _RecordViewPageState extends State<RecordViewPage> {
     final user = await User.getInstance();
     await user.clearUserLog();
     await _loadRecords();
+  }
+
+  Future<void> _retrySingleRecord(String articleId) async {
+    final id = int.tryParse(articleId);
+    if (id == null) return;
+
+    QueryResult? recovered = await ExpungedDatabaseManager.queryId(id);
+    if (recovered == null || _isIdOnly(recovered)) {
+      try {
+        final hitomiRes = await HybridLoader.idQueryHitomiFast(id)
+            .timeout(const Duration(seconds: 5));
+        if (!_isIdOnly(hitomiRes) && hitomiRes.title() != '#$id') {
+          recovered = hitomiRes;
+        }
+      } catch (_) {}
+    }
+    if (recovered == null || _isIdOnly(recovered)) {
+      try {
+        final ehRes = await HentaiDonwloadManager.instance()
+            .verifyOnlineArticle(articleId)
+            .timeout(const Duration(seconds: 6));
+        if (ehRes != null && !_isIdOnly(ehRes)) {
+          recovered = ehRes;
+        }
+      } catch (_) {}
+    }
+
+    if (recovered != null && !_isIdOnly(recovered)) {
+      HybridLoader.cacheMetadata(recovered);
+      await _loadRecords();
+      return;
+    }
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('#$articleId 메타데이터를 찾지 못했습니다.')),
+      );
+    }
+  }
+
+  Future<void> _deleteSingleRecord(String articleId) async {
+    final user = await User.getInstance();
+    await user.deleteUserLogByArticleId(articleId);
+    if (!mounted) return;
+    setState(() {
+      _items.removeWhere((e) => e.readLog.articleId() == articleId);
+      _applyRecordFilter();
+    });
   }
 
   @override
@@ -418,6 +528,8 @@ class _RecordViewPageState extends State<RecordViewPage> {
               ? RecordArticleNotFoundItem(
                   articleId: e.readLog.articleId(),
                   width: itemWidth,
+                  onRetry: () => _retrySingleRecord(e.readLog.articleId()),
+                  onDelete: () => _deleteSingleRecord(e.readLog.articleId()),
                 )
               : Provider<ArticleListItem>.value(
                   value: ArticleListItem.fromArticleListItem(
@@ -439,11 +551,15 @@ class _RecordViewPageState extends State<RecordViewPage> {
 class RecordArticleNotFoundItem extends StatelessWidget {
   final String articleId;
   final double width;
+  final VoidCallback? onRetry;
+  final VoidCallback? onDelete;
 
   const RecordArticleNotFoundItem({
     super.key,
     required this.articleId,
     required this.width,
+    this.onRetry,
+    this.onDelete,
   });
 
   @override
@@ -451,10 +567,46 @@ class RecordArticleNotFoundItem extends StatelessWidget {
     return InkWell(
       borderRadius: const BorderRadius.all(Radius.circular(3)),
       onTap: () {
-        showArticleInfoNotFound(
-          context,
-          int.tryParse(articleId) ?? 0,
-          title: Translations.instance!.trans('articlenotfound'),
+        showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text('#$articleId'),
+            content: const Text(
+              '삭제되었거나 메타데이터를 찾을 수 없는 작품입니다.',
+            ),
+            actions: [
+              if (onDelete != null)
+                TextButton(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    onDelete!();
+                  },
+                  child: const Text(
+                    '기록 삭제',
+                    style: TextStyle(color: Colors.redAccent),
+                  ),
+                ),
+              if (onRetry != null)
+                TextButton(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    onRetry!();
+                  },
+                  child: const Text('다시 조회'),
+                ),
+              TextButton(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  showArticleInfoNotFound(
+                    context,
+                    int.tryParse(articleId) ?? 0,
+                    title: Translations.instance!.trans('articlenotfound'),
+                  );
+                },
+                child: const Text('정보 열기'),
+              ),
+            ],
+          ),
         );
       },
       child: SizedBox(
@@ -478,7 +630,7 @@ class RecordArticleNotFoundItem extends StatelessWidget {
             children: [
               Icon(
                 Icons.error_outline,
-                size: 36,
+                size: 32,
                 color: Theme.of(context).colorScheme.error,
               ),
               const SizedBox(height: 6),
@@ -488,6 +640,11 @@ class RecordArticleNotFoundItem extends StatelessWidget {
                   fontSize: 12,
                   fontWeight: FontWeight.bold,
                 ),
+              ),
+              const SizedBox(height: 2),
+              const Text(
+                '메타데이터 없음',
+                style: TextStyle(fontSize: 10, color: Colors.grey),
               ),
             ],
           ),

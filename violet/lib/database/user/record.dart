@@ -195,6 +195,20 @@ class User {
     }
   }
 
+  Future<void> deleteUserLogByArticleId(String articleId) async {
+    try {
+      final db = await CommonUserDatabase.getInstance();
+      await db.delete(
+        'ArticleReadLog',
+        'Article = ?',
+        [articleId],
+      );
+      cachedReadLog?.removeWhere((e) => e.articleId() == articleId);
+    } catch (e, st) {
+      Logger.error('[deleteUserLogByArticleId] E: $e\n$st');
+    }
+  }
+
   static const int defaultProgressExpirationDays = 30;
 
   /// 작품 진행도(읽은 위치/진행바)의 유효성(표시 여부)을 판정합니다.

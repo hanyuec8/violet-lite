@@ -21,76 +21,98 @@ class ThumbnailWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final result = Obx(() {
-      final greyScale =
-          c.isLatestRead.value &&
-          c.imageCount.value - c.latestReadPage.value <= 2 &&
-          !c.articleListItem.disableFilter &&
-          Settings.showArticleProgress.value;
+    final result = ListenableBuilder(
+      listenable: Listenable.merge([
+        Settings.appInBackground,
+        Settings.hideThumbnailsPrivacyMode.notifier,
+      ]),
+      builder: (context, _) {
+        if (Settings.hideThumbnailsPrivacyMode.value ||
+            Settings.appInBackground.value) {
+          return SizedBox(
+            width: c.articleListItem.showDetail
+                ? c.articleListItem.showUltra
+                      ? 120 - c.pad.value
+                      : 100 - c.pad.value / 6 * 5
+                : null,
+            child: const ColoredBox(color: Colors.white),
+          );
+        }
+        return Obx(() {
+          final greyScale =
+              c.isLatestRead.value &&
+              c.imageCount.value - c.latestReadPage.value <= 2 &&
+              !c.articleListItem.disableFilter &&
+              Settings.showArticleProgress.value;
 
-      return SizedBox(
-        width: c.articleListItem.showDetail
-            ? c.articleListItem.showUltra
-                  ? 120 - c.pad.value
-                  : 100 - c.pad.value / 6 * 5
-            : null,
-        child: c.thumbnail.value != ''
-            ? Stack(
-                children: <Widget>[
-                  ThumbnailImageWidget(
-                    headers: c.headers,
-                    thumbnail: c.thumbnail.value,
-                    thumbnailTag: c.articleListItem.thumbnailTag,
-                    showUltra: c.articleListItem.showDetail,
-                    greyScale: greyScale,
-                  ),
-                  BookmarkIndicatorWidget(getxId: getxId, greyScale: greyScale),
-                  Obx(
-                    () => ReadProgressOverlayWidget(
-                      imageCount: c.imageCount.value,
-                      latestReadPage: c.latestReadPage.value,
-                      isLastestRead: c.isLatestRead.value,
-                      greyScale: greyScale,
+          return SizedBox(
+            width: c.articleListItem.showDetail
+                ? c.articleListItem.showUltra
+                      ? 120 - c.pad.value
+                      : 100 - c.pad.value / 6 * 5
+                : null,
+            child: c.thumbnail.value != ''
+                ? Stack(
+                    children: <Widget>[
+                      ThumbnailImageWidget(
+                        headers: c.headers,
+                        thumbnail: c.thumbnail.value,
+                        thumbnailTag: c.articleListItem.thumbnailTag,
+                        showUltra: c.articleListItem.showDetail,
+                        greyScale: greyScale,
+                      ),
+                      BookmarkIndicatorWidget(
+                        getxId: getxId,
+                        greyScale: greyScale,
+                      ),
+                      Obx(
+                        () => ReadProgressOverlayWidget(
+                          imageCount: c.imageCount.value,
+                          latestReadPage: c.latestReadPage.value,
+                          isLastestRead: c.isLatestRead.value,
+                          greyScale: greyScale,
+                        ),
+                      ),
+                      Obx(
+                        () => DownloadedIndicatorWidget(
+                          isDownloaded: c.isDownloaded.value,
+                          hasReadProgress:
+                              c.isLatestRead.value &&
+                              Settings.showArticleProgress.value,
+                          greyScale: greyScale,
+                        ),
+                      ),
+                      Obx(
+                        () => PagesOverlayWidget(
+                          imageCount: c.imageCount.value,
+                          showDetail: c.articleListItem.showDetail,
+                        ),
+                      ),
+                      LastSearchMarkerOverlayWidget(
+                        articleId: c.articleListItem.queryResult.id(),
+                      ),
+                    ],
+                  )
+                : !Settings.simpleItemWidgetLoadingIcon.value
+                ? const FlareActor(
+                    'assets/flare/Loading2.flr',
+                    alignment: Alignment.center,
+                    fit: BoxFit.fitHeight,
+                    animation: 'Alarm',
+                  )
+                : Center(
+                    child: SizedBox(
+                      width: 30,
+                      height: 30,
+                      child: CircularProgressIndicator(
+                        color: Settings.majorColor.value.withAlpha(150),
+                      ),
                     ),
                   ),
-                  Obx(
-                    () => DownloadedIndicatorWidget(
-                      isDownloaded: c.isDownloaded.value,
-                      hasReadProgress:
-                          c.isLatestRead.value &&
-                          Settings.showArticleProgress.value,
-                      greyScale: greyScale,
-                    ),
-                  ),
-                  Obx(
-                    () => PagesOverlayWidget(
-                      imageCount: c.imageCount.value,
-                      showDetail: c.articleListItem.showDetail,
-                    ),
-                  ),
-                  LastSearchMarkerOverlayWidget(
-                    articleId: c.articleListItem.queryResult.id(),
-                  ),
-                ],
-              )
-            : !Settings.simpleItemWidgetLoadingIcon.value
-            ? const FlareActor(
-                'assets/flare/Loading2.flr',
-                alignment: Alignment.center,
-                fit: BoxFit.fitHeight,
-                animation: 'Alarm',
-              )
-            : Center(
-                child: SizedBox(
-                  width: 30,
-                  height: 30,
-                  child: CircularProgressIndicator(
-                    color: Settings.majorColor.value.withAlpha(150),
-                  ),
-                ),
-              ),
-      );
-    });
+          );
+        });
+      },
+    );
 
     if (c.articleListItem.showDetail) {
       return ClipRRect(

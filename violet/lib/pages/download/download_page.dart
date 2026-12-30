@@ -12,6 +12,8 @@ import 'package:material_design_icons_flutter/material_design_icons_flutter.dart
 import 'package:permission_handler/permission_handler.dart';
 import 'package:violet/component/hentai_download_manager.dart';
 import 'package:violet/component/hitomi/hybrid_loader.dart';
+import 'package:violet/component/hitomi/population.dart';
+import 'package:violet/database/expunged_database.dart';
 import 'package:violet/database/query.dart';
 import 'package:violet/database/user/download.dart';
 import 'package:violet/other/dialogs.dart';
@@ -152,6 +154,15 @@ class _DownloadPageState extends State<DownloadPage>
   String _searchQuery = '';
   bool _loading = true;
   int _totalDiskBytes = 0;
+  Timer? _sizeRecalcTimer;
+
+  void _scheduleRecalculateTotalSize() {
+    _sizeRecalcTimer?.cancel();
+    _sizeRecalcTimer = Timer(const Duration(seconds: 1), () {
+      if (!mounted) return;
+      unawaited(_recalculateTotalSize());
+    });
+  }
 
   @override
   void initState() {
@@ -159,11 +170,19 @@ class _DownloadPageState extends State<DownloadPage>
     WidgetsBinding.instance.addObserver(this);
     doubleTapToTopScrollController = _scrollController;
     DownloadPageManager.attach(appendItem, onBatch: appendItems);
+    if (Settings.downloadAlignType.value == 6 && !Population.isLoaded) {
+      unawaited(
+        Population.ensureLoaded().then((_) {
+          if (mounted) setState(() {});
+        }),
+      );
+    }
     unawaited(_loadItems());
   }
 
   @override
   void dispose() {
+    _sizeRecalcTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     DownloadPageManager.detach(appendItem);
     unawaited(_batchActionController.close());
@@ -219,9 +238,7 @@ class _DownloadPageState extends State<DownloadPage>
   void appendItems(List<DownloadItemModel> items) {
     if (items.isEmpty) return;
     setState(() {
-      for (final item in items) {
-        _allItems.insert(0, item);
-      }
+      _allItems.insertAll(0, items.reversed);
     });
   }
 
@@ -236,24 +253,6 @@ class _DownloadPageState extends State<DownloadPage>
         .map((e) => e.trim())
         .where((e) => e.isNotEmpty)
         .join(', ');
-  }
-
-  int _compareNullableStrings(
-    String a,
-    String b,
-    DownloadItemModel itemA,
-    DownloadItemModel itemB,
-  ) {
-    final normA = a.trim().toLowerCase();
-    final normB = b.trim().toLowerCase();
-    if (normA.isEmpty && normB.isEmpty) {
-      return _articleIdOf(itemB).compareTo(_articleIdOf(itemA));
-    }
-    if (normA.isEmpty) return 1;
-    if (normB.isEmpty) return -1;
-    final cmp = normA.compareTo(normB);
-    if (cmp != 0) return cmp;
-    return _articleIdOf(itemB).compareTo(_articleIdOf(itemA));
   }
 
   Future<void> _loadItems() async {
@@ -592,45 +591,66 @@ class _DownloadPageState extends State<DownloadPage>
     final align = Settings.downloadAlignType.value;
     switch (align) {
       case 1: // 작가순
-        filtered.sort(
-          (a, b) => _compareNullableStrings(
-            a.displayArtist(),
-            b.displayArtist(),
-            a,
-            b,
-          ),
-        );
-        break;
-      case 2: // 그룹순
-        filtered.sort(
-          (a, b) => _compareNullableStrings(
-            _groupTextOf(a),
-            _groupTextOf(b),
-            a,
-            b,
-          ),
-        );
-        break;
-      case 3: // 페이지순
-        filtered.sort((a, b) {
-          final cmp = b
-              .filesWithoutThumbnail()
-              .length
-              .compareTo(a.filesWithoutThumbnail().length);
+        final entries = filtered
+            .map((e) => (item: e, key: e.displayArtist(), id: _articleIdOf(e)))
+            .toList();
+        entries.sort((a, b) {
+          final keyA = a.key.trim().toLowerCase();
+          final keyB = b.key.trim().toLowerCase();
+          if (keyA.isEmpty && keyB.isEmpty) return b.id.compareTo(a.id);
+          if (keyA.isEmpty) return 1;
+          if (keyB.isEmpty) return -1;
+          final cmp = keyA.compareTo(keyB);
           if (cmp != 0) return cmp;
-          return _articleIdOf(b).compareTo(_articleIdOf(a));
+          return b.id.compareTo(a.id);
         });
-        break;
+        return entries.map((e) => e.item).toList();
+      case 2: // 그룹순
+        final entries = filtered
+            .map((e) => (item: e, key: _groupTextOf(e), id: _articleIdOf(e)))
+            .toList();
+        entries.sort((a, b) {
+          final keyA = a.key.trim().toLowerCase();
+          final keyB = b.key.trim().toLowerCase();
+          if (keyA.isEmpty && keyB.isEmpty) return b.id.compareTo(a.id);
+          if (keyA.isEmpty) return 1;
+          if (keyB.isEmpty) return -1;
+          final cmp = keyA.compareTo(keyB);
+          if (cmp != 0) return cmp;
+          return b.id.compareTo(a.id);
+        });
+        return entries.map((e) => e.item).toList();
+      case 3: // 페이지순
+        final entries = filtered
+            .map(
+              (e) => (
+                item: e,
+                pages: e.filesWithoutThumbnail().length,
+                id: _articleIdOf(e),
+              ),
+            )
+            .toList();
+        entries.sort((a, b) {
+          final cmp = b.pages.compareTo(a.pages);
+          if (cmp != 0) return cmp;
+          return b.id.compareTo(a.id);
+        });
+        return entries.map((e) => e.item).toList();
       case 4: // 제목순
-        filtered.sort(
-          (a, b) => _compareNullableStrings(
-            a.displayTitle(),
-            b.displayTitle(),
-            a,
-            b,
-          ),
-        );
-        break;
+        final entries = filtered
+            .map((e) => (item: e, key: e.displayTitle(), id: _articleIdOf(e)))
+            .toList();
+        entries.sort((a, b) {
+          final keyA = a.key.trim().toLowerCase();
+          final keyB = b.key.trim().toLowerCase();
+          if (keyA.isEmpty && keyB.isEmpty) return b.id.compareTo(a.id);
+          if (keyA.isEmpty) return 1;
+          if (keyB.isEmpty) return -1;
+          final cmp = keyA.compareTo(keyB);
+          if (cmp != 0) return cmp;
+          return b.id.compareTo(a.id);
+        });
+        return entries.map((e) => e.item).toList();
       case 5: // 번호 오름차순 (낮은 번호->높은 번호)
         filtered.sort((a, b) {
           final cmp = _articleIdOf(a).compareTo(_articleIdOf(b));
@@ -638,6 +658,30 @@ class _DownloadPageState extends State<DownloadPage>
           return a.id().compareTo(b.id());
         });
         break;
+      case 6: // 인기순 (Population 랭킹)
+        if (!Population.isLoaded) {
+          unawaited(
+            Population.ensureLoaded().then((_) {
+              if (mounted) setState(() {});
+            }),
+          );
+        }
+        final pop = Population.population;
+        final entries = filtered.map((e) {
+          final id = _articleIdOf(e);
+          return (item: e, rank: pop[id], id: id);
+        }).toList();
+        entries.sort((a, b) {
+          final rankA = a.rank;
+          final rankB = b.rank;
+          if (rankA == null && rankB == null) return b.id.compareTo(a.id);
+          if (rankA == null) return 1;
+          if (rankB == null) return -1;
+          final cmp = rankA.compareTo(rankB);
+          if (cmp != 0) return cmp;
+          return b.id.compareTo(a.id);
+        });
+        return entries.map((e) => e.item).toList();
       default: // 최신순 (ID 내림차순)
         filtered.sort((a, b) {
           final cmp = _articleIdOf(b).compareTo(_articleIdOf(a));
@@ -721,7 +765,7 @@ class _DownloadPageState extends State<DownloadPage>
                                     onChanged: () {
                                       if (mounted) {
                                         setState(() {});
-                                        unawaited(_recalculateTotalSize());
+                                        _scheduleRecalculateTotalSize();
                                       }
                                     },
                                     onDelete: _deleteItem,
@@ -753,7 +797,7 @@ class _DownloadPageState extends State<DownloadPage>
                                     onChanged: () {
                                       if (mounted) {
                                         setState(() {});
-                                        unawaited(_recalculateTotalSize());
+                                        _scheduleRecalculateTotalSize();
                                       }
                                     },
                                     onDelete: _deleteItem,
@@ -935,6 +979,10 @@ class _DownloadPageState extends State<DownloadPage>
                   builder: (_) => const DownloadAlignType(),
                 ),
               );
+              if (Settings.downloadAlignType.value == 6 &&
+                  !Population.isLoaded) {
+                await Population.ensureLoaded();
+              }
               if (mounted) setState(() {});
             },
           ),
@@ -1060,6 +1108,9 @@ class _AddByIdDialogState extends State<_AddByIdDialog> {
   final TextEditingController _controller = TextEditingController();
   final Map<String, QueryResult> _verifiedCache = {};
   Set<String> _notFoundIds = {};
+  List<QueryResult> _partialVerified = [];
+  int _verifyDone = 0;
+  int _verifyTotal = 0;
   bool _verifying = false;
   bool _searchingQuery = false;
   String? _lastSearchedQuery;
@@ -1077,28 +1128,116 @@ class _AddByIdDialogState extends State<_AddByIdDialog> {
     setState(() {
       _verifying = true;
       _notFoundIds = {};
+      _partialVerified = [];
+      _verifyDone = 0;
+      _verifyTotal = ids.length;
     });
 
+    final resolvedMap = <String, QueryResult>{};
+    final uncachedIds = <String>[];
+
+    // 1. 메모리 캐시 및 디스크 캐시 우선 확인
+    final intIds = <int>[];
+    for (final id in ids) {
+      final cached = _verifiedCache[id];
+      if (cached != null) {
+        resolvedMap[id] = cached;
+      } else {
+        final parsedId = int.tryParse(id);
+        if (parsedId != null) intIds.add(parsedId);
+        uncachedIds.add(id);
+      }
+    }
+
+    if (intIds.isNotEmpty) {
+      try {
+        final cachedBatch = await HybridLoader.getCachedMetadataBatch(intIds);
+        for (final entry in cachedBatch.entries) {
+          final idStr = entry.key.toString();
+          final title = entry.value.title()?.toString().trim() ?? '';
+          if (title.isNotEmpty && title != '#$idStr') {
+            resolvedMap[idStr] = entry.value;
+            _verifiedCache[idStr] = entry.value;
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 2. 로컬 expunged.db 우선 확인
+    final afterCacheIds =
+        uncachedIds.where((id) => !resolvedMap.containsKey(id)).toList();
+    if (afterCacheIds.isNotEmpty) {
+      const dbChunkSize = 25;
+      for (var i = 0; i < afterCacheIds.length; i += dbChunkSize) {
+        if (!mounted) return;
+        final chunk = afterCacheIds.sublist(
+          i,
+          math.min(i + dbChunkSize, afterCacheIds.length),
+        );
+        final found = await Future.wait(
+          chunk.map((id) {
+            final parsedId = int.tryParse(id);
+            return parsedId != null
+                ? ExpungedDatabaseManager.queryId(parsedId)
+                : Future<QueryResult?>.value(null);
+          }),
+        );
+        for (var j = 0; j < chunk.length; j++) {
+          final qr = found[j];
+          if (qr != null) {
+            resolvedMap[chunk[j]] = qr;
+            _verifiedCache[chunk[j]] = qr;
+          }
+        }
+      }
+    }
+
+    // 3. 미확인분만 동시성 제한 청크(10개 단위)로 온라인 검증
+    final remainingIds =
+        ids.where((id) => !resolvedMap.containsKey(id)).toList();
+    if (mounted) {
+      setState(() {
+        _verifyDone = ids.length - remainingIds.length;
+      });
+    }
+
     final manager = HentaiDonwloadManager.instance();
-    final results = await Future.wait(
-      ids.map((id) async {
-        final cached = _verifiedCache[id];
-        if (cached != null) return MapEntry<String, QueryResult?>(id, cached);
-        final resolved = await manager.verifyOnlineArticle(id);
-        return MapEntry<String, QueryResult?>(id, resolved);
-      }),
-    );
+    const onlineChunkSize = 10;
+    for (var i = 0; i < remainingIds.length; i += onlineChunkSize) {
+      if (!mounted) return;
+      final chunk = remainingIds.sublist(
+        i,
+        math.min(i + onlineChunkSize, remainingIds.length),
+      );
+      final chunkResults = await Future.wait(
+        chunk.map((id) async {
+          final resolved = await manager.verifyOnlineArticle(id);
+          return MapEntry<String, QueryResult?>(id, resolved);
+        }),
+      );
+      for (final entry in chunkResults) {
+        if (entry.value != null) {
+          _verifiedCache[entry.key] = entry.value!;
+          resolvedMap[entry.key] = entry.value!;
+          HybridLoader.cacheMetadata(entry.value!);
+        }
+      }
+      if (!mounted) return;
+      setState(() {
+        _verifyDone = math.min(_verifyDone + chunk.length, ids.length);
+      });
+    }
 
     if (!mounted) return;
 
     final notFound = <String>{};
     final verified = <QueryResult>[];
-    for (final entry in results) {
-      if (entry.value == null) {
-        notFound.add(entry.key);
+    for (final id in ids) {
+      final qr = resolvedMap[id];
+      if (qr == null) {
+        notFound.add(id);
       } else {
-        _verifiedCache[entry.key] = entry.value!;
-        verified.add(entry.value!);
+        verified.add(qr);
       }
     }
 
@@ -1106,6 +1245,7 @@ class _AddByIdDialogState extends State<_AddByIdDialog> {
       setState(() {
         _verifying = false;
         _notFoundIds = notFound;
+        _partialVerified = verified;
       });
       return;
     }
@@ -1189,15 +1329,21 @@ class _AddByIdDialogState extends State<_AddByIdDialog> {
     String? statusText;
     Color statusColor = Colors.grey;
     if (_verifying) {
-      statusText = '작품 번호가 실제로 존재하는지 확인 중입니다...';
+      statusText = _verifyTotal > 0
+          ? '작품 존재 여부를 확인 중입니다... ($_verifyDone / $_verifyTotal)'
+          : '작품 번호가 실제로 존재하는지 확인 중입니다...';
       statusColor = Settings.majorColor.value;
     } else if (_searchingQuery) {
       statusText = '검색식으로 작품을 조회하는 중입니다...';
       statusColor = Settings.majorColor.value;
     } else if (isIdMode) {
       if (_notFoundIds.isNotEmpty) {
+        final previewList = _notFoundIds.take(20).join(', ');
+        final restCount = _notFoundIds.length - 20;
+        final suffix = restCount > 0 ? ' 외 $restCount건' : '';
         statusText =
-            '존재하지 않는 작품 번호가 포함되어 있습니다: ${_notFoundIds.join(', ')}';
+            '존재하지 않는 작품 번호 ${_notFoundIds.length}건: $previewList$suffix'
+            '${_partialVerified.isNotEmpty ? ' (확인된 ${_partialVerified.length}건만 먼저 추가할 수 있습니다)' : ''}';
         statusColor = Colors.redAccent;
       } else if (parsed.duplicateInputIds.isNotEmpty) {
         statusText =
@@ -1251,6 +1397,7 @@ class _AddByIdDialogState extends State<_AddByIdDialog> {
               autofocus: true,
               onChanged: (_) => setState(() {
                 _notFoundIds = {};
+                _partialVerified = [];
                 _queryError = null;
               }),
               decoration: const InputDecoration(
@@ -1264,7 +1411,9 @@ class _AddByIdDialogState extends State<_AddByIdDialog> {
                 spacing: 6,
                 runSpacing: 6,
                 children: [
-                  for (final id in parsed.validIds)
+                  for (final id in parsed.validIds.take(
+                    parsed.validIds.length > 30 ? 24 : parsed.validIds.length,
+                  ))
                     _buildChip(
                       label: _notFoundIds.contains(id)
                           ? '#$id (존재하지 않음)'
@@ -1276,6 +1425,11 @@ class _AddByIdDialogState extends State<_AddByIdDialog> {
                           : widget.existingUrls.contains(id)
                           ? Colors.orangeAccent
                           : Settings.majorColor.value,
+                    ),
+                  if (parsed.validIds.length > 30)
+                    _buildChip(
+                      label: '외 ${parsed.validIds.length - 24}건',
+                      color: Colors.grey,
                     ),
                 ],
               ),
@@ -1334,7 +1488,12 @@ class _AddByIdDialogState extends State<_AddByIdDialog> {
                   : null,
               child: Text('추가 (${newQueryMatches.length})'),
             ),
-        ] else
+        ] else ...[
+          if (!_verifying && _partialVerified.isNotEmpty && _notFoundIds.isNotEmpty)
+            TextButton(
+              onPressed: () => Navigator.pop(context, _partialVerified),
+              child: Text('확인된 ${_partialVerified.length}건 추가'),
+            ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
               backgroundColor: Settings.majorColor.value,
@@ -1343,10 +1502,10 @@ class _AddByIdDialogState extends State<_AddByIdDialog> {
                 ? () => _verifyAndSubmit(parsed.validIds)
                 : null,
             child: _verifying
-                ? const Row(
+                ? Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      SizedBox(
+                      const SizedBox(
                         width: 14,
                         height: 14,
                         child: CircularProgressIndicator(
@@ -1354,8 +1513,12 @@ class _AddByIdDialogState extends State<_AddByIdDialog> {
                           color: Colors.white,
                         ),
                       ),
-                      SizedBox(width: 6),
-                      Text('확인 중...'),
+                      const SizedBox(width: 6),
+                      Text(
+                        _verifyTotal > 0
+                            ? '확인 중 ($_verifyDone/$_verifyTotal)'
+                            : '확인 중...',
+                      ),
                     ],
                   )
                 : Text(
@@ -1364,6 +1527,7 @@ class _AddByIdDialogState extends State<_AddByIdDialog> {
                         : '추가',
                   ),
           ),
+        ],
       ],
     );
   }
