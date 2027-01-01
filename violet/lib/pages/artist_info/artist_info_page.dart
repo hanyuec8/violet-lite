@@ -25,6 +25,7 @@ import 'package:violet/log/log.dart';
 import 'package:violet/model/article_list_item.dart';
 import 'package:violet/other/dialogs.dart';
 import 'package:violet/pages/artist_info/article_list_page.dart';
+import 'package:violet/pages/artist_info/artist_download_helper.dart';
 import 'package:violet/pages/artist_info/series_list_page.dart';
 import 'package:violet/pages/artist_info/similar_list_page.dart';
 import 'package:violet/pages/common/toast.dart';
@@ -56,6 +57,7 @@ class _ArtistInfoPageState extends State<ArtistInfoPage> {
   bool qureyLoaded = false;
   bool isWebMode = true;
   bool isWebLoading = false;
+  bool _isBatchDownloading = false;
   String selectedLanguage = 'korean';
   final Map<String, List<QueryResult>> _langArticles = {};
   // This is used for top color bar
@@ -534,6 +536,37 @@ class _ArtistInfoPageState extends State<ArtistInfoPage> {
     }).toList();
   }
 
+  bool get _canBatchDownload =>
+      widget.type == ArtistType.artist || widget.type == ArtistType.group;
+
+  Future<void> _onTapBatchDownload() async {
+    if (_isBatchDownloading || isWebLoading || !qureyLoaded) return;
+    final targetLang = selectedLanguage;
+    final seedArticles = List<QueryResult>.from(displayArticles);
+    if (mounted) {
+      setState(() {
+        _isBatchDownloading = true;
+      });
+    }
+    try {
+      await promptAndQueueArtistBatchDownload(
+        context: context,
+        name: widget.name,
+        type: widget.type,
+        language: targetLang,
+        isWebMode: isWebMode,
+        initialArticles: seedArticles,
+        fetchRemainingPages: isWebMode,
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isBatchDownloading = false;
+        });
+      }
+    }
+  }
+
   Widget languageSelector() {
     final langs = [
       ('all', '전체'),
@@ -848,12 +881,52 @@ class _ArtistInfoPageState extends State<ArtistInfoPage> {
         ],
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-          child: Text(
-            '${Translations.instance!.trans('articles')} (${displayArticles.length})',
-            style: const TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
-            ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${Translations.instance!.trans('articles')} (${displayArticles.length})',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              if (_canBatchDownload)
+                OutlinedButton.icon(
+                  onPressed:
+                      qureyLoaded &&
+                              !isWebLoading &&
+                              !_isBatchDownloading &&
+                              displayArticles.isNotEmpty
+                          ? _onTapBatchDownload
+                          : null,
+                  icon: _isBatchDownloading
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.download, size: 16),
+                  label: Text(
+                    '${artistLanguageLabel(selectedLanguage)} 다운로드',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Settings.majorColor.value,
+                    side: BorderSide(color: Settings.majorColor.value),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    minimumSize: const Size(0, 32),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
+            ],
           ),
         ),
         articleArea(),

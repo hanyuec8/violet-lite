@@ -11,6 +11,7 @@ import 'package:violet/component/query_translate.dart';
 import 'package:violet/database/query.dart';
 import 'package:violet/database/user/bookmark.dart';
 import 'package:violet/model/article_list_item.dart';
+import 'package:violet/pages/artist_info/artist_download_helper.dart';
 import 'package:violet/pages/artist_info/artist_info_page.dart';
 import 'package:violet/pages/artist_info/search_type2.dart';
 import 'package:violet/pages/segment/filter_page.dart';
@@ -100,7 +101,11 @@ class _ArticleListPageState extends State<ArticleListPage> {
                               horizontal: 8.0,
                             ),
                             child: Stack(
-                              children: <Widget>[_align(), _title()],
+                              children: <Widget>[
+                                _align(),
+                                if (_canBatchDownload) _downloadButton(),
+                                _title(),
+                              ],
                             ),
                           ),
                         ),
@@ -201,10 +206,98 @@ class _ArticleListPageState extends State<ArticleListPage> {
     );
   }
 
+  bool get _canBatchDownload =>
+      widget.artistName != null &&
+      (widget.artistType == ArtistType.artist ||
+          widget.artistType == ArtistType.group);
+
+  bool _isBatchDownloading = false;
+
+  Future<void> _onTapBatchDownload() async {
+    if (!_canBatchDownload || _isBatchDownloading || _isLoadingLang) return;
+    final targetLang = selectedLanguage;
+    final seedArticles = List<QueryResult>.from(filter());
+    final nextPage = (_pageByLang[targetLang] ?? 1) + 1;
+    final shouldFetchMore =
+        !isFilterUsed && (_hasMoreByLang[targetLang] ?? false);
+
+    if (mounted) {
+      setState(() {
+        _isBatchDownloading = true;
+      });
+    }
+    try {
+      await promptAndQueueArtistBatchDownload(
+        context: context,
+        name: widget.artistName!,
+        type: widget.artistType!,
+        language: targetLang,
+        isWebMode: widget.isWebMode,
+        initialArticles: seedArticles,
+        fetchRemainingPages: shouldFetchMore,
+        startPage: nextPage,
+        pageSize: _pageSize,
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isBatchDownloading = false;
+        });
+      }
+    }
+  }
+
+  Widget _downloadButton() {
+    final canTap =
+        !_isLoadingLang && !_isBatchDownloading && filter().isNotEmpty;
+    return Align(
+      alignment: Alignment.centerRight,
+      child: Padding(
+        padding: const EdgeInsets.only(right: 54.0),
+        child: Card(
+          color: Palette.themeColor,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.all(Radius.circular(8.0)),
+          ),
+          elevation: 100,
+          clipBehavior: Clip.antiAliasWithSaveLayer,
+          child: Tooltip(
+            message: '${artistLanguageLabel(selectedLanguage)} 전체 다운로드',
+            child: InkWell(
+              onTap: canTap ? _onTapBatchDownload : null,
+              child: SizedBox(
+                height: 48,
+                width: 48,
+                child: Center(
+                  child: _isBatchDownloading
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Icon(
+                          Icons.download,
+                          color: canTap
+                              ? Settings.majorColor.value
+                              : Colors.grey,
+                        ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _title() {
     final count = filter().length;
     return Padding(
-      padding: const EdgeInsets.only(top: 24, left: 12, right: 56),
+      padding: EdgeInsets.only(
+        top: 24,
+        left: 12,
+        right: _canBatchDownload ? 112 : 56,
+      ),
       child: Text(
         '${widget.name} ($count)',
         maxLines: 1,

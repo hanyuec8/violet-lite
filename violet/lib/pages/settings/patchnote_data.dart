@@ -21,6 +21,16 @@ class PatchModel {
 
 final patches = [
   PatchModel(
+    dateTime: DateTime(2027, 1, 1),
+    version: '2.2.19 Patch',
+    contents: [
+      'Download: added batch download for artist and group pages',
+    ],
+    contentsKorean: [
+      '다운로드: 작가,그룹 전체 다운로드 기능 추가',
+    ],
+  ),
+  PatchModel(
     dateTime: DateTime(2026, 12, 30),
     version: '2.2.18 Patch',
     contents: [
